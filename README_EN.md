@@ -12,7 +12,7 @@
 
 - [Latest LocaLizard release](https://github.com/lizardiot/LocaLizard/releases/latest)
 - [All releases](https://github.com/lizardiot/LocaLizard/releases)
-- [LocaLizard.exe for Windows x64 — version 0.7.2.3](https://github.com/lizardiot/LocaLizard/releases/download/0.7.2.2/LocaLizard.exe)
+- [LocaLizard.exe for Windows x64 — version 0.7.2.3](https://github.com/lizardiot/LocaLizard/releases/download/0.7.2.3/LocaLizard.exe)
 
 ## Features
 
