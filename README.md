@@ -12,7 +12,7 @@
 
 - [Последний релиз LocaLizard](https://github.com/lizardiot/LocaLizard/releases/latest)
 - [Все релизы](https://github.com/lizardiot/LocaLizard/releases)
-- [LocaLizard.exe для Windows x64 — версия 0.7.2.3](https://github.com/lizardiot/LocaLizard/releases/download/0.7.2.2/LocaLizard.exe)
+- [LocaLizard.exe для Windows x64 — версия 0.7.2.3](https://github.com/lizardiot/LocaLizard/releases/download/0.7.2.3/LocaLizard.exe)
 
 ## Возможности
 
