@@ -1,4 +1,4 @@
-# LocaLizard 0.7.2.2
+# LocaLizard 0.7.2.3
 
 <p align="center">
   <img src="assets/LocaLizard-logo.jpg" alt="LocaLizard logo" width="520">
@@ -6,13 +6,13 @@
 
 **LocaLizard** is a graphical utility for preparing Windows IoT Enterprise LTSC installation media with Russian as the default language.
 
-> **Version 0.7.2.2:** centralizes W10MUI/OSBuilder/Dexit discovery, adds pinned fydexx RS5 and RG-Adguard hash metadata, exposes pinned WhatTheHack Microsoft ISO references, expands the community source directory, and adds verified import plus controlled direct HTTPS/BitTorrent downloads for CAB/ESD/ISO/LXP. Windows 11 26H1 build 28000 metadata support remains; Microsoft Authenticode and CBS Package Identity checks are still mandatory.
+> **Version 0.7.2.3:** adds read-only inspection of every donor `install.wim`/`install.esd` index with DISM `/Get-Intl`. The application reports whether `ru-RU` is installed and identifies the default UI language without modifying the donor image. It does not export an embedded language from WIM/ESD into a CAB or copy Enterprise system files into IoT; the target image still requires compatible standalone LP/FOD packages.
 
 ## Download
 
 - [Latest LocaLizard release](https://github.com/lizardiot/LocaLizard/releases/latest)
 - [All releases](https://github.com/lizardiot/LocaLizard/releases)
-- [LocaLizard.exe for Windows x64 — version 0.7.2.2](https://github.com/lizardiot/LocaLizard/releases/download/0.7.2.2/LocaLizard.exe)
+- [LocaLizard.exe for Windows x64 — version 0.7.2.3](https://github.com/lizardiot/LocaLizard/releases/download/0.7.2.2/LocaLizard.exe)
 
 ## Features
 
@@ -65,7 +65,7 @@
 - Static validation checks the ISO structure and whether images can be read, but cannot guarantee installation on every hardware configuration. An additional test in a separate VM or on a test device is recommended, but is not a build or release requirement. OOBE can affect the preferred UI language of the first user.
 ## Running the application
 
-1. Download `LocaLizard.exe` from the [0.7.2.2 release](https://github.com/lizardiot/LocaLizard/releases/tag/0.7.2.2).
+1. Download `LocaLizard.exe` from the [0.7.2.3 release](https://github.com/lizardiot/LocaLizard/releases/tag/0.7.2.3).
 2. Run the application. The main window runs without elevation: drag the target ISO into the first drop zone and the Russian donor ISO into the separate zone in the language-components section. Approve the UAC prompt when the application starts an operation that requires administrator privileges.
 3. Select the source Windows ISO, output ISO path, and working directory.
 4. If needed, specify a Russian ISO source, FOD / Language and Optional Features sources, and an update catalog.
@@ -75,7 +75,10 @@ You do not need to install Python or development tools manually. The source ISO 
 
 ## Release history
 
-### [0.7.2.2](https://github.com/lizardiot/LocaLizard/releases/tag/0.7.2.2) — current release
+### [0.7.2.3](https://github.com/lizardiot/LocaLizard/releases/tag/0.7.2.3) — current release
+Added read-only inspection of each donor `install.wim`/`install.esd` index through DISM `/Get-Intl`. ESD files are temporarily exported to WIM for inspection, and the temporary file is removed afterward. The log reports whether `ru-RU` is installed and the default UI language. This detects the donor language; it does not export embedded language resources from WIM/ESD into a standalone CAB or copy Enterprise system files into IoT. The target IoT image still requires compatible standalone Microsoft LP/FOD packages. Automated tests cover DISM output parsing and general WIM/DISM operations; an end-to-end Enterprise ru-RU → IoT en-US ISO installation in a VM has not been performed or confirmed.
+
+### [0.7.2.2](https://github.com/lizardiot/LocaLizard/releases/tag/0.7.2.2) — previous release
 Expanded Russian language-resource discovery with pinned fydexx RS5 and RG-Adguard metadata, historical Microsoft Language/FoD ISO references from WhatTheHack, and a broader community-source directory. Added verified CAB/ESD/ISO/LXP import, controlled HTTPS streaming, BitTorrent hand-off through aria2c, and public Pixeldrain API downloads with filename, size, availability, and SHA-256 checks. Source URLs and integrity hashes are retained in the provenance manifest. Microsoft Authenticode and CBS Package Identity checks remain mandatory; sources protected by CAPTCHA, authentication, or expiring browser sessions require manual download. CI successfully completed the .NET 10 build, regression and DISM/WIM integration tests, and self-contained Windows x64 publishing.
 
 ### [0.7.2](https://github.com/lizardiot/LocaLizard/releases/tag/0.7.2) — previous release
