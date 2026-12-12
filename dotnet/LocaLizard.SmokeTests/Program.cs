@@ -16,15 +16,15 @@ Check(WindowsLifecycle.GetInfo(10240, new DateOnly(2026, 10, 31)) is { IsSupport
 Check(WindowsLifecycle.GetInfo(26100, new DateOnly(2026, 10, 31)) is { IsSupported: true },
     "IoT Enterprise LTSC 2024 remains supported");
 Check(WindowsLifecycle.GetInfo(99999) is null, "unknown build has no guessed lifecycle");
-Check(AppInfo.Version == "0.7.2.2", "AppInfo version includes the fourth release component");
+Check(AppInfo.Version == "0.7.2.3", "AppInfo version includes the fourth release component");
 Check(DonorLanguageImageInspector.ContainsRussianInstalledLanguage(
-        "Default system UI language : ru-RU\\r\\nInstalled language(s) : ru-RU\\r\\n"),
+        "Default system UI language : ru-RU\r\nInstalled language(s) : ru-RU\r\n"),
     "donor inspector recognizes Russian as the default system UI language");
 Check(DonorLanguageImageInspector.ContainsRussianInstalledLanguage(
-        "Default system UI language : en-US\\r\\nInstalled language(s) : en-US, ru-RU\\r\\n"),
+        "Default system UI language : en-US\r\nInstalled language(s) : en-US, ru-RU\r\n"),
     "donor inspector recognizes Russian as an installed additional language");
 Check(!DonorLanguageImageInspector.ContainsRussianInstalledLanguage(
-        "Default system UI language : en-US\\r\\nSystem locale : ru-RU\\r\\nInstalled language(s) : en-US\\r\\n"),
+        "Default system UI language : en-US\r\nSystem locale : ru-RU\r\nInstalled language(s) : en-US\r\n"),
     "donor inspector does not mistake Russian system locale for an installed UI language");
 
 var donorScannerRoot = Path.Combine(Path.GetTempPath(), "LocaLizard_DonorScanner_" + Guid.NewGuid().ToString("N"));
