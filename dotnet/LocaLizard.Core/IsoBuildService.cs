@@ -107,6 +107,13 @@ public sealed class IsoBuildService
                 Status?.Invoke("Проверяю русский ISO-донор…");
                 var donorRoot = await MountIsoAsync(donor, ct);
                 donorMounted = true;
+                var donorLanguageInventory = await DonorLanguageImageInspector.InspectAsync(
+                    donorRoot, work, _images, _runner, ct, message => Log?.Invoke(message));
+                var russianDonorIndexes = donorLanguageInventory.Count(x => x.HasRussianLanguage);
+                if (russianDonorIndexes == 0)
+                    Log?.Invoke("В install.wim/install.esd ISO-донора не подтверждён установленный ru-RU. Проверю отдельные CAB; если их нет, русский LP/FOD будут получены из проверенных источников для целевой IoT-сборки.");
+                else
+                    Log?.Invoke($"В ISO-доноре подтверждён установленный ru-RU в индексах Windows: {russianDonorIndexes}. Для IoT-образа будут применены отдельные совместимые пакеты Microsoft, а не скопированные системные файлы.");
                 await ImportDonorPackagesAsync(donorRoot, imagePlan, packageRoot, work, ct);
                 await DismountIsoAsync(donor);
                 await journal.RecordAsync("donor_checked", "completed", "Проверка и импорт пакетов ISO-донора завершены.", ct);
