@@ -16,7 +16,29 @@ Check(WindowsLifecycle.GetInfo(10240, new DateOnly(2026, 10, 31)) is { IsSupport
 Check(WindowsLifecycle.GetInfo(26100, new DateOnly(2026, 10, 31)) is { IsSupported: true },
     "IoT Enterprise LTSC 2024 remains supported");
 Check(WindowsLifecycle.GetInfo(99999) is null, "unknown build has no guessed lifecycle");
-Check(AppInfo.Version == "0.7.2.1", "AppInfo version includes the fourth release component");
+Check(AppInfo.Version == "0.7.2.2", "AppInfo version includes the fourth release component");
+
+var donorScannerRoot = Path.Combine(Path.GetTempPath(), "LocaLizard_DonorScanner_" + Guid.NewGuid().ToString("N"));
+try
+{
+    var donorLanguageFolder = Path.Combine(donorScannerRoot, "LanguagesAndOptionalFeatures", "x64");
+    Directory.CreateDirectory(donorLanguageFolder);
+    File.WriteAllText(Path.Combine(donorLanguageFolder,
+        "Microsoft-Windows-Client-Language-Pack_x64_ru-ru.cab"), "fixture");
+    File.WriteAllText(Path.Combine(donorLanguageFolder,
+        "Microsoft-Windows-LanguageFeatures-Basic-ru-ru-Package_x64.cab"), "fixture");
+    File.WriteAllText(Path.Combine(donorLanguageFolder,
+        "Microsoft-Windows-Client-Language-Pack_x64_en-us.cab"), "fixture");
+    var donorPackages = DonorLanguagePackScanner.FindRussianLanguagePackCabs(donorScannerRoot);
+    Check(donorPackages.Count == 1 &&
+          Path.GetFileName(donorPackages[0]).Contains("ru-ru", StringComparison.OrdinalIgnoreCase),
+        "donor ISO scanner selects the Russian OS language-pack CAB and excludes FOD and other locales");
+}
+finally
+{
+    try { if (Directory.Exists(donorScannerRoot)) Directory.Delete(donorScannerRoot, true); }
+    catch { }
+}
 
 static IEnumerable<string> SimulatedDeniedDirectoryEntries()
 {

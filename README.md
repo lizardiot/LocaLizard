@@ -1,4 +1,4 @@
-# LocaLizard 0.7.2.1
+# LocaLizard 0.7.2.2
 
 <p align="center">
   <img src="assets/LocaLizard-logo.jpg" alt="LocaLizard logo" width="520">
@@ -6,13 +6,13 @@
 
 **LocaLizard** — графическая утилита для подготовки установочного ISO Windows IoT Enterprise LTSC с русским языком по умолчанию.
 
-> **Версия 0.7.2.1:** централизованный реестр W10MUI/OSBuilder/Dexit, закреплённые metadata-провайдеры fydexx RS5 и RG-Adguard, справочные Microsoft ISO-ссылки WhatTheHack, расширенный перечень community-источников, безопасный ручной импорт и управляемые прямые HTTPS/BitTorrent-загрузки CAB/ESD/ISO/LXP. Поддержка W10MUI build 28000 сохранена; проверки Microsoft Authenticode и CBS Package Identity обязательны.
+> **Версия 0.7.2.2:** централизованный реестр W10MUI/OSBuilder/Dexit, закреплённые metadata-провайдеры fydexx RS5 и RG-Adguard, справочные Microsoft ISO-ссылки WhatTheHack, расширенный перечень community-источников, безопасный ручной импорт и управляемые прямые HTTPS/BitTorrent-загрузки CAB/ESD/ISO/LXP. Поддержка W10MUI build 28000 сохранена; проверки Microsoft Authenticode и CBS Package Identity обязательны.
 
 ## Скачать
 
 - [Последний релиз LocaLizard](https://github.com/lizardiot/LocaLizard/releases/latest)
 - [Все релизы](https://github.com/lizardiot/LocaLizard/releases)
-- [LocaLizard.exe для Windows x64 — версия 0.7.2.1](https://github.com/lizardiot/LocaLizard/releases/download/0.7.2.1/LocaLizard.exe)
+- [LocaLizard.exe для Windows x64 — версия 0.7.2.2](https://github.com/lizardiot/LocaLizard/releases/download/0.7.2.2/LocaLizard.exe)
 
 ## Возможности
 
@@ -65,7 +65,7 @@
 - Статическая проверка проверяет структуру ISO и читаемость образов, но не гарантирует установку на каждой конфигурации оборудования. Дополнительная проверка ISO в отдельной VM или на тестовом устройстве рекомендуется, но не является обязательным условием сборки или выпуска. OOBE может повлиять на предпочитаемый язык интерфейса первого пользователя.
 ## Запуск программы
 
-1. Скачайте `LocaLizard.exe` из [релиза 0.7.2.1](https://github.com/lizardiot/LocaLizard/releases/tag/0.7.2.1).
+1. Скачайте `LocaLizard.exe` из [релиза 0.7.2.2](https://github.com/lizardiot/LocaLizard/releases/tag/0.7.2.2).
 2. Запустите программу. Главное окно работает без повышения прав: исходный ISO можно перетащить в первую область, а донорский ISO с русским языком — в отдельную область раздела языковых компонентов. Подтвердите запрос UAC, когда программа начнёт операцию, требующую прав администратора.
 3. Выберите исходный Windows ISO, путь для выходного ISO и рабочую папку.
 4. При необходимости задайте русский ISO-источник, FOD/L&O и каталог обновлений.
@@ -75,7 +75,7 @@ Python и инструменты разработки устанавливать
 
 ## История выпусков
 
-### [0.7.2.1](https://github.com/lizardiot/LocaLizard/releases/tag/0.7.2.1) — текущий выпуск
+### [0.7.2.2](https://github.com/lizardiot/LocaLizard/releases/tag/0.7.2.2) — текущий выпуск
 Обновлены источники русских языковых компонентов: добавлены закреплённые метаданные fydexx RS5 и RG-Adguard, ссылки Microsoft Language/FoD ISO из WhatTheHack, расширен каталог community-источников. Реализованы безопасный импорт CAB/ESD/ISO/LXP, потоковая HTTPS-загрузка, BitTorrent hand-off через aria2c и публичный Pixeldrain API с проверкой имени, размера и SHA-256. Исходные ссылки и контрольные суммы фиксируются в provenance-манифесте. Подпись Microsoft Authenticode и CBS Package Identity остаются обязательными; защищённые CAPTCHA, авторизацией и временными ссылками источники требуют ручной загрузки. CI успешно выполнил сборку .NET 10, регрессионные и DISM/WIM integration tests, автономную публикацию Windows x64.
 
 ### [0.7.2](https://github.com/lizardiot/LocaLizard/releases/tag/0.7.2) — предыдущий выпуск

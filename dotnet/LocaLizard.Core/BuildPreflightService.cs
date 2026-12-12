@@ -220,18 +220,37 @@ public static class BuildPreflightService
                     donorRoot = await MountIsoAsync(options.DonorIso, ct);
                     var donorSources = Path.Combine(donorRoot, "sources");
                     var donorFiles = Directory.Exists(donorSources)
-                        ? Directory.EnumerateFiles(donorSources, "install*.wim")
-                            .Concat(Directory.EnumerateFiles(donorSources, "install*.esd")).ToArray()
+                        ? AdkBootstrapper.EnumerateFilesSafely(donorSources, "install*.wim")
+                            .Concat(AdkBootstrapper.EnumerateFilesSafely(donorSources, "install*.esd")).ToArray()
                         : Array.Empty<string>();
                     var donorImages = new List<ImageInfo>();
                     var imageService = new WindowsImageService(new ProcessRunner());
                     foreach (var file in donorFiles)
                         donorImages.AddRange(await imageService.GetImageInfoAsync(file, ct));
-                    var compatible = images.Any(t => donorImages.Any(d =>
+                    var compatibleImage = images.Any(t => donorImages.Any(d =>
                         t.BuildFamily == d.BuildFamily && t.NormalizedArchitecture == d.NormalizedArchitecture));
-                    Add(compatible ? "info" : "warning", "Совместимость ISO-донора",
-                        compatible ? "Найден совпадающий build family и архитектура." :
-                        "Не найдено совпадений по build family и архитектуре. Пакеты донора не будут импортированы.");
+                    var compatibleLanguagePacks = await DonorLanguagePackScanner.FindCompatiblePackagesAsync(
+                        donorRoot, images, new ProcessRunner(), ct);
+                    if (compatibleImage && compatibleLanguagePacks.Count > 0)
+                    {
+                        Add("info", "Совместимость ISO-донора",
+                            $"Найден совпадающий build family/архитектура и отдельные подписанные ru-RU Language Pack CAB: {compatibleLanguagePacks.Count}.");
+                    }
+                    else if (compatibleLanguagePacks.Count > 0)
+                    {
+                        Add("info", "Совместимость ISO-донора",
+                            $"В ISO нет подходящего install.wim/install.esd, но найдены проверенные CAB языковых пакетов ru-RU: {compatibleLanguagePacks.Count}.");
+                    }
+                    else if (compatibleImage)
+                    {
+                        Add("warning", "Языковой пакет ISO-донора",
+                            "Совпадающий install.wim/install.esd найден, но отдельный ru-RU Language Pack CAB не обнаружен. Русский язык, встроенный в WIM как базовый, нельзя экспортировать штатными командами DISM; будет использован другой доступный источник языкового пакета.");
+                    }
+                    else
+                    {
+                        Add("warning", "Совместимость ISO-донора",
+                            "Не найдено совпадений по build family/архитектуре и не обнаружен отдельный совместимый подписанный ru-RU Language Pack CAB. Для переноса используйте ISO Language Pack / Languages and Optional Features соответствующего выпуска.");
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException)
                 {

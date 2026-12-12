@@ -429,60 +429,74 @@ public sealed class IsoBuildService
             d.BuildFamily == t.Info.BuildFamily && d.NormalizedArchitecture == t.Info.NormalizedArchitecture));
         if (!compatible)
         {
-            Log?.Invoke("Донорский ISO несовместим по семейству сборки/архитектуре; пакеты не импортированы.");
-            return;
+            Log?.Invoke("В донорском ISO не найден install.wim/install.esd с совпадающими build family и архитектурой. Проверяю отдельные языковые CAB-пакеты независимо от индексов WIM.");
         }
 
-        var mediaSources = Path.Combine(work, "media", "sources");
-        var donorRu = Path.Combine(donorSources, "ru-ru");
-        var targetRu = Path.Combine(mediaSources, "ru-ru");
-        if (Directory.Exists(donorRu) && (!Directory.Exists(targetRu) || !Directory.EnumerateFileSystemEntries(targetRu).Any()))
-        {
-            Directory.CreateDirectory(targetRu);
-            foreach (var item in AdkBootstrapper.EnumerateFilesSafely(donorRu, "*"))
-            {
-                var relative = Path.GetRelativePath(donorRu, item);
-                var copyTo = Path.Combine(targetRu, relative);
-                Directory.CreateDirectory(Path.GetDirectoryName(copyTo)!);
-                File.Copy(item, copyTo, true);
-            }
-            Log?.Invoke("Совместимые localized Setup resources скопированы в sources\\ru-ru.");
-        }
         var donorCabFiles = AdkBootstrapper.EnumerateFilesSafely(donorRoot, "*.cab").ToArray();
-        var setupDestination = Path.Combine(work, "donor_setup_packages");
-        Directory.CreateDirectory(setupDestination);
-        foreach (var file in donorCabFiles)
+        if (compatible)
         {
-            var lowName = Path.GetFileName(file).ToLowerInvariant();
-            var lowPath = file.ToLowerInvariant();
-            if ((lowName == "lp.cab" || lowName.Contains("winpe") || lowName.Contains("setup")) &&
-                lowPath.Contains("ru-ru", StringComparison.Ordinal))
+            var mediaSources = Path.Combine(work, "media", "sources");
+            var donorRu = Path.Combine(donorSources, "ru-ru");
+            var targetRu = Path.Combine(mediaSources, "ru-ru");
+            if (Directory.Exists(donorRu) && (!Directory.Exists(targetRu) || !Directory.EnumerateFileSystemEntries(targetRu).Any()))
             {
-                var setupCopy = Path.Combine(setupDestination, Path.GetFileName(file));
-                if (!File.Exists(setupCopy)) File.Copy(file, setupCopy);
+                Directory.CreateDirectory(targetRu);
+                foreach (var item in AdkBootstrapper.EnumerateFilesSafely(donorRu, "*"))
+                {
+                    var relative = Path.GetRelativePath(donorRu, item);
+                    var copyTo = Path.Combine(targetRu, relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(copyTo)!);
+                    File.Copy(item, copyTo, true);
+                }
+                Log?.Invoke("Совместимые localized Setup resources скопированы в sources\\ru-ru.");
             }
-        }
-        _donorSetupPackages.AddRange(Directory.EnumerateFiles(setupDestination, "*.cab")
-            .Distinct(StringComparer.OrdinalIgnoreCase));
 
-        var destination = Path.Combine(work, "donor_packages");
-        Directory.CreateDirectory(destination);
-        foreach (var file in donorCabFiles)
+            var setupDestination = Path.Combine(work, "donor_setup_packages");
+            Directory.CreateDirectory(setupDestination);
+            foreach (var file in donorCabFiles)
+            {
+                var lowName = Path.GetFileName(file).ToLowerInvariant();
+                var lowPath = file.ToLowerInvariant();
+                if ((lowName == "lp.cab" || lowName.Contains("winpe") || lowName.Contains("setup")) &&
+                    lowPath.Contains("ru-ru", StringComparison.Ordinal))
+                {
+                    var setupCopy = Path.Combine(setupDestination, Path.GetFileName(file));
+                    if (!File.Exists(setupCopy)) File.Copy(file, setupCopy);
+                }
+            }
+            _donorSetupPackages.AddRange(Directory.EnumerateFiles(setupDestination, "*.cab")
+                .Distinct(StringComparer.OrdinalIgnoreCase));
+        }
+
+        var donorLanguagePacks = await DonorLanguagePackScanner.FindCompatiblePackagesAsync(
+            donorRoot, targets.Select(target => target.Info), _runner, ct,
+            message => Log?.Invoke(message));
+        Directory.CreateDirectory(packageRoot);
+        foreach (var match in donorLanguagePacks)
         {
             ct.ThrowIfCancellationRequested();
-            var name = Path.GetFileName(file);
-            var low = name.ToLowerInvariant();
-            if (!low.Contains("ru-ru") || new[] { "server", "winpe", "setup", "recovery" }.Any(low.Contains)) continue;
-            var target = Path.Combine(destination, name);
-            if (!File.Exists(target)) File.Copy(file, target);
+            var productFamily = PackageCompatibilityService.ProductFamily(match.Target);
+            var targetFolder = Path.Combine(packageRoot, "donor_iso",
+                $"{match.Target.BuildFamily}_{match.Target.NormalizedArchitecture}_{productFamily}");
+            Directory.CreateDirectory(targetFolder);
+            var prefix = match.Identity.ProductFamily == "Server"
+                ? "Microsoft-Windows-Server-LanguagePack-Package"
+                : "Microsoft-Windows-Client-LanguagePack-Package";
+            var fileName = $"{prefix}_ru-ru_{match.Identity.Architecture}_{match.Identity.BuildFamily}.cab";
+            var targetPath = Path.Combine(targetFolder, fileName);
+            File.Copy(match.PackagePath, targetPath, true);
+            Log?.Invoke($"Проверенный ru-RU Language Pack скопирован в кэш: {targetPath}");
         }
-        Directory.CreateDirectory(packageRoot);
-        foreach (var file in FindPackages(destination))
+
+        if (donorLanguagePacks.Count == 0)
         {
-            var target = Path.Combine(packageRoot, Path.GetFileName(file));
-            if (!File.Exists(target)) File.Copy(file, target);
+            Log?.Invoke("В донорском ISO не найден отдельный подписанный CAB-пакет ru-RU Client/Server Language Pack, совместимый с целевыми build family и архитектурой.");
+            Log?.Invoke("Если русский язык уже встроен как базовый язык install.wim/install.esd, поддерживаемого DISM-экспорта этого встроенного языка в самостоятельный Language Pack CAB нет. Используйте ISO с отдельным Language Pack (Languages and Optional Features) либо автоматический источник UUP.");
         }
-        Log?.Invoke("Кандидаты из совместимого ISO-донора скопированы в кэш.");
+        else
+        {
+            Log?.Invoke($"Из ISO-донора импортировано совместимых подписанных ru-RU Language Pack CAB: {donorLanguagePacks.Count}.");
+        }
     }
 
     private async Task<string> MountIsoAsync(string iso, CancellationToken ct)
