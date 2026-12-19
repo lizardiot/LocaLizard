@@ -16,7 +16,7 @@ Check(WindowsLifecycle.GetInfo(10240, new DateOnly(2026, 10, 31)) is { IsSupport
 Check(WindowsLifecycle.GetInfo(26100, new DateOnly(2026, 10, 31)) is { IsSupported: true },
     "IoT Enterprise LTSC 2024 remains supported");
 Check(WindowsLifecycle.GetInfo(99999) is null, "unknown build has no guessed lifecycle");
-Check(AppInfo.Version == "0.7.2.3", "AppInfo version includes the fourth release component");
+Check(AppInfo.Version == "0.7.2.7", "AppInfo version includes the fourth release component");
 Check(DonorLanguageImageInspector.ContainsRussianInstalledLanguage(
         "Default system UI language : ru-RU\r\nInstalled language(s) : ru-RU\r\n"),
     "donor inspector recognizes Russian as the default system UI language");
@@ -26,6 +26,71 @@ Check(DonorLanguageImageInspector.ContainsRussianInstalledLanguage(
 Check(!DonorLanguageImageInspector.ContainsRussianInstalledLanguage(
         "Default system UI language : en-US\r\nSystem locale : ru-RU\r\nInstalled language(s) : en-US\r\n"),
     "donor inspector does not mistake Russian system locale for an installed UI language");
+
+var overlayTarget = new ImageInfo(1, "Windows 11 IoT Enterprise LTSC 2024", "x64", "10.0.26100.1742");
+var overlayDonor = new DonorLanguageImageMatch("C:\\donor.wim", 2,
+    "Windows 11 Enterprise LTSC 2024", 26100, "x64", "10.0.26100.1742", "ru-RU", true);
+Check(EnterpriseDonorOverlayService.IsEligibleDonor(overlayDonor, overlayTarget),
+    "Mode B accepts only a Russian Enterprise donor with exact target version and architecture");
+Check(EnterpriseDonorOverlayService.FindEligibleDonor([overlayDonor], overlayTarget)?.Index == 2,
+    "Mode B selects the exact matching donor index");
+Check(!EnterpriseDonorOverlayService.IsEligibleDonor(
+        overlayDonor with { Version = "10.0.26100.2000" }, overlayTarget),
+    "Mode B rejects a donor with a different servicing revision");
+Check(!EnterpriseDonorOverlayService.IsEligibleDonor(
+        overlayDonor with { Architecture = "arm64" }, overlayTarget),
+    "Mode B rejects architecture mismatches");
+Check(!EnterpriseDonorOverlayService.IsEligibleDonor(
+        overlayDonor with { Name = "Windows 11 IoT Enterprise LTSC 2024" }, overlayTarget),
+    "Mode B rejects an IoT image as the Enterprise donor");
+Check(!EnterpriseDonorOverlayService.IsEligibleDonor(
+        overlayDonor with { HasRussianLanguage = false }, overlayTarget),
+    "Mode B rejects a donor without confirmed installed ru-RU");
+
+var overlayFixture = Path.Combine(Path.GetTempPath(), "LocaLizard_ModeB_" + Guid.NewGuid().ToString("N"));
+try
+{
+    var sysRu = Path.Combine(overlayFixture, "Windows", "System32", "ru-RU");
+    var wowRu = Path.Combine(overlayFixture, "Windows", "SysWOW64", "ru-RU");
+    var satellite = Path.Combine(overlayFixture, "Windows", "WinSxS",
+        "amd64_microsoft-windows-shell32_31bf3856ad364e35_10.0.26100.1_ru-ru_12345678");
+    var manifests = Path.Combine(overlayFixture, "Windows", "WinSxS", "Manifests");
+    var english = Path.Combine(overlayFixture, "Windows", "System32", "en-US");
+    var config = Path.Combine(overlayFixture, "Windows", "System32", "config");
+    Directory.CreateDirectory(sysRu);
+    Directory.CreateDirectory(wowRu);
+    Directory.CreateDirectory(satellite);
+    Directory.CreateDirectory(manifests);
+    Directory.CreateDirectory(english);
+    Directory.CreateDirectory(config);
+    File.WriteAllText(Path.Combine(sysRu, "shell32.dll.mui"), "ru-system-mui");
+    File.WriteAllText(Path.Combine(wowRu, "notepad.exe.mui"), "ru-wow-mui");
+    File.WriteAllText(Path.Combine(satellite, "shell32.dll"), "ru-satellite");
+    File.WriteAllText(Path.Combine(manifests, "amd64_microsoft-windows-shell32_ru-ru.manifest"), "ru-manifest");
+    File.WriteAllText(Path.Combine(manifests, "amd64_microsoft-windows-shell32_en-us.manifest"), "en-manifest");
+    File.WriteAllText(Path.Combine(english, "shell32.dll.mui"), "en-mui");
+    File.WriteAllText(Path.Combine(config, "SYSTEM"), "do-not-copy");
+
+    var overlayFiles = EnterpriseDonorOverlayService.EnumerateCandidateFiles(overlayFixture)
+        .Select(x => x.RelativePath.Replace('\\', '/')).ToArray();
+    Check(overlayFiles.Any(x => x.Contains("System32/ru-RU/shell32.dll.mui", StringComparison.OrdinalIgnoreCase)),
+        "Mode B inventories System32 Russian MUI files");
+    Check(overlayFiles.Any(x => x.Contains("SysWOW64/ru-RU/notepad.exe.mui", StringComparison.OrdinalIgnoreCase)),
+        "Mode B inventories SysWOW64 Russian MUI files");
+    Check(overlayFiles.Any(x => x.Contains("WinSxS/amd64_microsoft-windows-shell32", StringComparison.OrdinalIgnoreCase)),
+        "Mode B inventories Russian WinSxS satellite assemblies");
+    Check(overlayFiles.Any(x => x.Contains("WinSxS/Manifests/amd64_microsoft-windows-shell32_ru-ru.manifest", StringComparison.OrdinalIgnoreCase)),
+        "Mode B inventories Russian WinSxS component manifests");
+    Check(!overlayFiles.Any(x => x.Contains("en-us", StringComparison.OrdinalIgnoreCase)),
+        "Mode B excludes English-language resources");
+    Check(!overlayFiles.Any(x => x.Contains("System32/config/SYSTEM", StringComparison.OrdinalIgnoreCase)),
+        "Mode B does not copy offline registry hives");
+}
+finally
+{
+    try { if (Directory.Exists(overlayFixture)) Directory.Delete(overlayFixture, true); }
+    catch { }
+}
 
 var donorScannerRoot = Path.Combine(Path.GetTempPath(), "LocaLizard_DonorScanner_" + Guid.NewGuid().ToString("N"));
 try
