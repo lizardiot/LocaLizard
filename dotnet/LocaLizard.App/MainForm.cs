@@ -121,7 +121,7 @@ public sealed class MainForm : Form
             return page;
         }
 
-        void AddSection(TableLayoutPanel stack, string title, string description, Control content)
+        GroupBox AddSection(TableLayoutPanel stack, string title, string description, Control content)
         {
             var inner = new TableLayoutPanel
             {
@@ -165,6 +165,7 @@ public sealed class MainForm : Form
             stack.RowCount++;
             stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             stack.Controls.Add(section, 0, stack.RowCount - 1);
+            return section;
         }
 
         TableLayoutPanel MakePathTable(params (string Caption, TextBox Field, bool Folder, bool Save, string? Filter)[] rows)
@@ -257,7 +258,11 @@ public sealed class MainForm : Form
         header.Controls.Add(themeSelector, 2, 0);
         root.Controls.Add(header, 0, 0);
 
-        var tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(18, 7), HotTrack = true };
+        var tabs = new TabControl
+        {
+            Dock = DockStyle.Fill, Padding = new Point(18, 7), HotTrack = true,
+            Appearance = TabAppearance.FlatButtons, SizeMode = TabSizeMode.Fixed, ItemSize = new Size(118, 34)
+        };
         root.Controls.Add(tabs, 0, 1);
 
         source.PlaceholderText = "Перетащите ISO сюда или выберите файл";
@@ -271,19 +276,135 @@ public sealed class MainForm : Form
         drivers.PlaceholderText = "Каталог INF-драйверов";
         unattend.PlaceholderText = "Файл unattend.xml";
 
-        var createTab = CreatePage("Создание ISO", "Создание установочного ISO", "Выберите исходный образ и место сохранения. Остальные настройки можно оставить по умолчанию.", out var createStack);
-        AddSection(createStack, "Исходные образы и результат", "Исходный ISO не изменяется. Русский ISO-донор нужен только тогда, когда дополнительные компоненты отсутствуют в онлайн-источниках.",
+        var createTab = CreatePage("Создание ISO", "Создание установочного ISO", "Локализация Windows IoT Enterprise LTSC на русский язык · ru-RU", out var createStack);
+
+        var sourceDropZone = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 156,
+            Padding = new Padding(12),
+            Margin = new Padding(0, 0, 0, 12),
+            BorderStyle = BorderStyle.FixedSingle,
+            Tag = "dropzone",
+            AllowDrop = true
+        };
+        var dropContent = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = new Padding(0) };
+        dropContent.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        dropContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+        dropContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        dropContent.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        dropContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+        var dropBadge = new Label
+        {
+            Text = "ISO", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
+            Font = new Font("Segoe UI", 10F, FontStyle.Bold), ForeColor = Color.FromArgb(0, 142, 101), Tag = "accent"
+        };
+        var dropTitle = new Label
+        {
+            Text = "Перетащите Windows ISO сюда", Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Segoe UI Semibold", 12F, FontStyle.Bold)
+        };
+        var dropDescription = new Label
+        {
+            Text = "или выберите файл с компьютера", Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.DimGray, Tag = "muted"
+        };
+        var chooseSource = new Button { Text = "Выбрать ISO", AutoSize = true, Height = 34, Anchor = AnchorStyles.None };
+        chooseSource.Click += (_, _) =>
+        {
+            using var dialog = new OpenFileDialog
+            {
+                Filter = "ISO images (*.iso)|*.iso|All files (*.*)|*.*",
+                Title = "Выберите исходный Windows ISO"
+            };
+            if (dialog.ShowDialog(this) == DialogResult.OK) SetSource(dialog.FileName);
+        };
+        dropContent.Controls.Add(dropBadge, 0, 0);
+        dropContent.Controls.Add(dropTitle, 0, 1);
+        dropContent.Controls.Add(dropDescription, 0, 2);
+        dropContent.Controls.Add(chooseSource, 0, 3);
+        sourceDropZone.Controls.Add(dropContent);
+        AttachIsoDrop(sourceDropZone, false);
+        source.TextChanged += (_, _) =>
+        {
+            var selected = source.Text.Trim();
+            dropTitle.Text = string.IsNullOrWhiteSpace(selected) ? "Перетащите Windows ISO сюда" : Path.GetFileName(selected);
+            dropDescription.Text = string.IsNullOrWhiteSpace(selected) ? "или выберите файл с компьютера" : "Путь к исходному образу указан ниже";
+        };
+
+        var sourceContent = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1, RowCount = 2, Margin = new Padding(0)
+        };
+        sourceContent.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        sourceContent.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        sourceContent.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        sourceContent.Controls.Add(sourceDropZone, 0, 0);
+        sourceContent.Controls.Add(MakePathTable(
+            ("Исходный Windows ISO", source, false, false, null),
+            ("Русский ISO-донор", donor, false, false, null)), 0, 1);
+
+        var sourceSection = AddSection(createStack, "Исходный образ", "Исходный ISO остаётся неизменным. Русский донор необязателен.", sourceContent);
+        var pathsSection = AddSection(createStack, "Пути сохранения", "Задайте имя итогового ISO и рабочий каталог.",
             MakePathTable(
-                ("Исходный Windows ISO", source, false, false, null),
-                ("Русский ISO-донор", donor, false, false, null),
-                ("Выходной ISO", output, false, true, null)));
-        var localizationOptions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(2), Margin = new Padding(0) };
+                ("Выходной ISO", output, false, true, null),
+                ("Рабочая папка", work, true, false, null)));
+
+        var localizationOptions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown,
+            WrapContents = false, Padding = new Padding(2), Margin = new Padding(0)
+        };
         localizationOptions.Controls.Add(setup);
         localizationOptions.Controls.Add(allowPartial);
         localizationOptions.Controls.Add(enterpriseDonorOverlay);
-        localizationOptions.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(850, 0), ForeColor = Color.DarkOrange, Text = "Режим B не устанавливает подписанный Language Pack и не регистрирует его в CBS. Использовать только для тестовых образов; требуется включить частичную локализацию. Результат не считается поддерживаемой установкой языка." });
-        AddSection(createStack, "Локализация", "Полная локализация Setup / WinPE включена по умолчанию. Частичная локализация требует отдельного явного разрешения.", localizationOptions);
+        localizationOptions.Controls.Add(new Label
+        {
+            AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DarkOrange, Tag = "warning",
+            Text = "Режим B не устанавливает подписанный Language Pack и не регистрирует его в CBS. Использовать только для тестовых образов; требуется включить частичную локализацию."
+        });
+        var localizationSection = AddSection(createStack, "Параметры локализации", "Полная локализация Setup / WinPE включена по умолчанию.", localizationOptions);
+
+        var leftColumn = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1, RowCount = 2, Margin = new Padding(0)
+        };
+        leftColumn.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        leftColumn.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        leftColumn.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        leftColumn.Controls.Add(sourceSection, 0, 0);
+        leftColumn.Controls.Add(pathsSection, 0, 1);
+
+        var createBody = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2, RowCount = 1, Margin = new Padding(0)
+        };
+        createBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 59));
+        createBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 41));
+        createBody.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        createBody.Controls.Add(leftColumn, 0, 0);
+        createBody.Controls.Add(localizationSection, 1, 0);
+        sourceSection.Margin = new Padding(4, 4, 8, 10);
+        pathsSection.Margin = new Padding(4, 4, 8, 10);
+        localizationSection.Margin = new Padding(4, 4, 4, 10);
+
+        var pageHeading = createStack.GetControlFromPosition(0, 0)
+            ?? throw new InvalidOperationException("Не удалось создать заголовок вкладки.");
+        createStack.Controls.Clear();
+        createStack.RowCount = 2;
+        createStack.RowStyles.Clear();
+        createStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        createStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        createStack.Controls.Add(pageHeading, 0, 0);
+        createStack.Controls.Add(createBody, 0, 1);
         tabs.TabPages.Add(createTab);
+
+        var profilesTab = new TabPage("Профили") { Padding = new Padding(12) };
+        profilesTab.Controls.Add(new ProfileManagerControl(CurrentOptions, ApplyOptions, AppendLog) { Dock = DockStyle.Fill });
+        tabs.TabPages.Add(profilesTab);
 
         var componentsTab = CreatePage("Компоненты", "Источники языковых компонентов", "Все дополнительные источники необязательны. Программа проверяет язык, архитектуру, семейство сборки и подписи пакетов.", out var componentsStack);
         AddSection(componentsStack, "Языковые пакеты и обновления", "Укажите локальные каталоги, когда хотите использовать заранее подготовленные ресурсы.",
@@ -307,7 +428,6 @@ public sealed class MainForm : Form
         var advancedTab = CreatePage("Параметры", "Расширенные настройки", "Эти параметры нужны не для каждой сборки. Сохранённые значения продолжают использоваться в следующих запусках.", out var advancedStack);
         AddSection(advancedStack, "Рабочая среда и пользовательские файлы", "Рабочие файлы можно сохранить для последующей диагностики.",
             MakePathTable(
-                ("Рабочая папка", work, true, false, null),
                 ("INF-драйверы для install.wim", drivers, true, false, null),
                 ("Файл автоматической установки", unattend, false, false, "Unattend XML (*.xml)|*.xml|Все файлы (*.*)|*.*")));
         var advancedOptions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(2), Margin = new Padding(0) };
@@ -586,6 +706,29 @@ public sealed class MainForm : Form
         AllowPartialLocalization = allowPartial.Checked,
         EnableEnterpriseDonorOverlay = enterpriseDonorOverlay.Checked
     };
+
+    private void ApplyOptions(RunOptions options)
+    {
+        source.Text = options.SourceIso;
+        donor.Text = options.DonorIso ?? "";
+        output.Text = options.OutputIso;
+        work.Text = options.WorkDirectory;
+        packages.Text = options.PackageDirectory;
+        fod.Text = options.FodDirectory ?? "";
+        lxp.Text = options.LxpDirectory ?? "";
+        storeProductId.Text = options.StoreProductId ?? "";
+        updates.Text = options.UpdatesDirectory ?? "";
+        drivers.Text = options.DriverDirectory ?? "";
+        unattend.Text = options.UnattendFile ?? "";
+        keep.Checked = options.KeepWorkFiles;
+        setup.Checked = options.ProcessSetup;
+        split.Checked = options.SplitWim;
+        hyperv.Checked = options.RunHyperVTest;
+        allowPartial.Checked = options.AllowPartialLocalization;
+        enterpriseDonorOverlay.Checked = options.EnableEnterpriseDonorOverlay;
+        SaveSettings();
+        status.Text = "Профиль загружен.";
+    }
 
     private void LoadSettings()
     {

@@ -1,4 +1,4 @@
-# LocaLizard 0.7.2.7
+# LocaLizard 0.8
 
 <p align="center">
   <img src="assets/LocaLizard-logo.jpg" alt="LocaLizard logo" width="520">
@@ -6,16 +6,18 @@
 
 **LocaLizard** is a graphical utility for preparing Windows IoT Enterprise LTSC installation media with Russian as the default language.
 
-> **Version 0.7.2.7:** adds an explicitly experimental Mode B fallback for cases where no compatible, signed Language Pack CAB is available. After local cache, UUP Dump, and automatic catalogs are exhausted, it can copy selected ru-RU MUI trees, WinSxS language satellites/manifests, and verified CBS MUM/CAT pairs from a Russian Enterprise donor. The donor must be non-IoT Enterprise with the exact target version/revision and architecture. Mode B is off by default and requires explicit partial-localization consent. It is a file overlay, not a CBS Language Pack installation: package registration, Windows Update servicing, Setup/OOBE, and full language coverage are not guaranteed.
+> **Version 0.8:** refreshes the Windows desktop UI with a card-based workspace, ISO drag-and-drop area, compact navigation, light/dark palette, and a dedicated local JSON profile library. Existing DISM/WIM servicing, language-source discovery, validation, elevation, logging, and ISO creation workflows are retained.
 
 ## Download
 
 - [Latest LocaLizard release](https://github.com/lizardiot/LocaLizard/releases/latest)
 - [All releases](https://github.com/lizardiot/LocaLizard/releases)
-- [LocaLizard.exe for Windows x64 — version 0.7.2.7](https://github.com/lizardiot/LocaLizard/releases/download/0.7.2.7/LocaLizard.exe)
+- [LocaLizard.exe for Windows x64 — version 0.8](https://github.com/lizardiot/LocaLizard/releases/download/0.8/LocaLizard.exe)
 
 ## Features
 
+- Version 0.8 UI: two-column ISO workspace, drag-and-drop source area, separate path/localization cards, compact navigation, and coordinated light/dark themes.
+- Local JSON profile library with save, browse, load, delete, import, and export actions under `%LOCALAPPDATA%\LocaLizard\Profiles`.
 - Centralized source registry with parallel W10MUI/OSBuilder/Dexit discovery; pinned fydexx RS5 provides exact filename/architecture/SHA-1 metadata, and RG-Adguard provides exact-file hash/size cross-checks.
 - WhatTheHack exposes two pinned historical Microsoft ISO URLs for Windows 10 20H2; the wizard can download and import them directly without executing the PowerShell script.
 - W10MUI Windows 11 26H1 build 28000 LP/FoD catalogs are supported for the client family; Windows IoT compatibility is deliberately not inferred.
