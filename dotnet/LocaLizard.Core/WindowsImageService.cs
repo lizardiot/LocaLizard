@@ -197,7 +197,7 @@ public sealed class WindowsImageService(ProcessRunner runner)
 
             var intl = await _runner.RunAsync("dism.exe", [$"/Image:{mount}", "/Get-Intl"],
                 cancellationToken: ct, throwOnError: !useEnterpriseOverlay);
-            ruRuConfirmed = intl.StandardOutput.Contains("ru-ru", StringComparison.OrdinalIgnoreCase);
+            ruRuConfirmed = DonorLanguageImageInspector.ContainsRussianInstalledLanguage(intl.StandardOutput);
             if (!ruRuConfirmed && !useEnterpriseOverlay)
                 throw new InvalidOperationException($"DISM не подтвердил ru-RU для индекса {image.Index}.");
             if (useEnterpriseOverlay && !ruRuConfirmed)
