@@ -43,7 +43,8 @@ public sealed class WindowsImageService(ProcessRunner runner)
         string? fod, UpdatePlan? updates, string work, Action<string>? log, CancellationToken ct,
         Func<string, Task<LocalizationStep>>? serviceWinRe = null,
         string? driverDirectory = null, string? unattendFile = null, bool allowPartialLocalization = false,
-        IEnumerable<string>? lxpDirectories = null, DonorLanguageImageMatch? enterpriseDonor = null)
+        IEnumerable<string>? lxpDirectories = null, DonorLanguageImageMatch? enterpriseDonor = null,
+        string? resourceManifestDirectory = null)
     {
         if (image.BuildFamily == 0 || !BuildNumbers.IsSupportedArchitecture(image.NormalizedArchitecture))
             throw new InvalidDataException($"Не удалось определить сборку/архитектуру индекса {image.Index}.");
@@ -95,7 +96,7 @@ public sealed class WindowsImageService(ProcessRunner runner)
                 await ApplyUpdatesAsync(mount, updates, "before_language", ct, log);
                 log?.Invoke("Режим B: совместимый CAB не найден; запускаю экспериментальный перенос ресурсов из Enterprise-донорского индекса.");
                 overlayReport = await new EnterpriseDonorOverlayService(_runner)
-                    .ApplyAsync(enterpriseDonor!, image, mount, work, ct, log);
+                    .ApplyAsync(enterpriseDonor!, image, mount, work, ct, log, resourceManifestDirectory);
                 selected = "Mode B: Enterprise donor file overlay";
             }
             else foreach (var candidate in candidates)
