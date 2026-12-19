@@ -262,9 +262,8 @@ public sealed class EnterpriseDonorOverlayService(ProcessRunner runner)
         };
 
         var safeTargetName = new string(target.Name.Select(ch => char.IsLetterOrDigit(ch) ? ch : '_').ToArray());
-        var manifestPath = Path.Combine(work, $"index-{target.Index}-{safeTargetName}-resource-manifest.json");
-        if (File.Exists(manifestPath))
-            throw new IOException("Ресурсный манифест режима B уже существует; используйте новый каталог отчётов: " + manifestPath);
+        var manifestPath = Path.Combine(work,
+            $"index-{target.Index}-{safeTargetName}-{Guid.NewGuid():N}-resource-manifest.json");
         var manifest = new
         {
             schema_version = 1,
