@@ -215,10 +215,17 @@ public sealed class IsoBuildService
                 }
                 if (candidates.Count == 0)
                 {
-                    Status?.Invoke($"Ищу ru-RU Language Pack в в автоматических каталогах языковых пакетов для {item.Info.BuildFamily}/{item.Info.NormalizedArchitecture}…");
-                    var downloaded = await DiscoverAndDownloadLegacyLanguagePackAsync(item.Info, packageRoot, ct);
-                    packages.AddRange(downloaded);
-                    candidates = await FindVerifiedMatchingPackagesAsync(packages, item.Info, options.PackageDirectory, ct);
+                    Status?.Invoke($"Ищу ru-RU Language Pack в автоматических каталогах языковых пакетов для {item.Info.BuildFamily}/{item.Info.NormalizedArchitecture}…");
+                    try
+                    {
+                        var downloaded = await DiscoverAndDownloadLegacyLanguagePackAsync(item.Info, packageRoot, ct);
+                        packages.AddRange(downloaded);
+                        candidates = await FindVerifiedMatchingPackagesAsync(packages, item.Info, options.PackageDirectory, ct);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        Log?.Invoke("Автоматический поиск CAB не завершился успешно: " + ex.Message);
+                    }
                 }
                 var donorFallback = candidates.Count == 0 && options.EnableEnterpriseDonorOverlay
                     ? EnterpriseDonorOverlayService.FindEligibleDonor(donorLanguageInventory, item.Info)
