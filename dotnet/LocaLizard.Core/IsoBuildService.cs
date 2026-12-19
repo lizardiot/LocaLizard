@@ -403,11 +403,11 @@ public sealed class IsoBuildService
             }
         }
 
-        var updatePlan = string.IsNullOrWhiteSpace(options.UpdatesDirectory)
-            ? null : await UpdateManifestValidator.LoadAsync(options.UpdatesDirectory, ct: ct);
-        var packages = FindPackages(options.PackageDirectory);
         try
         {
+            var updatePlan = string.IsNullOrWhiteSpace(options.UpdatesDirectory)
+                ? null : await UpdateManifestValidator.LoadAsync(options.UpdatesDirectory, ct: ct);
+            var packages = FindPackages(options.PackageDirectory);
             for (var i = 0; i < imagePlan.Count; i++)
             {
                 ct.ThrowIfCancellationRequested();
