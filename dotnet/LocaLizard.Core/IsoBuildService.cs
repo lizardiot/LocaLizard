@@ -241,7 +241,8 @@ public sealed class IsoBuildService
                     mount => _winre.LocalizeAsync(mount, item.Info.NormalizedArchitecture, fodForImage,
                         updatePlan, ct, message => Log?.Invoke(message)),
                     options.DriverDirectory, options.UnattendFile, options.AllowPartialLocalization,
-                    lxpRoots, donorFallback);
+                    lxpRoots, donorFallback,
+                    Path.ChangeExtension(output, ".resource-manifests"));
                 completed++;
                 await journal.RecordAsync("install_index_" + item.Info.Index, "completed",
                     $"{Path.GetFileName(item.File)}; build={item.Info.BuildFamily}; arch={item.Info.NormalizedArchitecture}", ct);
@@ -450,7 +451,8 @@ public sealed class IsoBuildService
                     mount => _winre.LocalizeAsync(mount, item.Info.NormalizedArchitecture, options.FodDirectory,
                         updatePlan, ct, message => Log?.Invoke(message)),
                     options.DriverDirectory, options.UnattendFile, options.AllowPartialLocalization,
-                    enterpriseDonor: donorFallback);
+                    enterpriseDonor: donorFallback,
+                    resourceManifestDirectory: Path.ChangeExtension(outputWim, ".resource-manifests"));
             }
         }
         finally
