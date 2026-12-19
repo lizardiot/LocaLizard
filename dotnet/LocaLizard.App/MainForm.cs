@@ -46,7 +46,7 @@ public sealed class MainForm : Form
     public MainForm(ElevatedLaunchRequest? request = null)
     {
         launchRequest = request;
-        Text = $"LocaLizard {AppInfo.Version}";
+        Text = $"LocaLizard {AppInfo.DisplayVersion}";
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
         Width = 1180; Height = 860; MinimumSize = new Size(920, 700);
         StartPosition = FormStartPosition.CenterScreen;
@@ -74,7 +74,7 @@ public sealed class MainForm : Form
 
     private void BuildUi()
     {
-        Text = $"LocaLizard {AppInfo.Version}";
+        Text = $"LocaLizard {AppInfo.DisplayVersion}";
 
         TabPage CreatePage(string tabTitle, string heading, string description, out TableLayoutPanel stack)
         {
