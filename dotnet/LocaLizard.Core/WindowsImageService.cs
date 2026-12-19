@@ -43,7 +43,8 @@ public sealed class WindowsImageService(ProcessRunner runner)
         string? fod, UpdatePlan? updates, string work, Action<string>? log, CancellationToken ct,
         Func<string, Task<LocalizationStep>>? serviceWinRe = null,
         string? driverDirectory = null, string? unattendFile = null, bool allowPartialLocalization = false,
-        IEnumerable<string>? lxpDirectories = null)
+        IEnumerable<string>? lxpDirectories = null, DonorLanguageImageMatch? enterpriseDonor = null,
+        string? resourceManifestDirectory = null)
     {
         if (image.BuildFamily == 0 || !BuildNumbers.IsSupportedArchitecture(image.NormalizedArchitecture))
             throw new InvalidDataException($"Не удалось определить сборку/архитектуру индекса {image.Index}.");
@@ -58,18 +59,47 @@ public sealed class WindowsImageService(ProcessRunner runner)
         var productFamily = PackageCompatibilityService.ProductFamily(image);
         var candidates = packageCandidates.Where(p => IsLanguagePackForImage(p, image))
             .OrderBy(p => Path.GetFileName(p).Equals("update.mum", StringComparison.OrdinalIgnoreCase) ? 0 : 1).ToArray();
-        if (candidates.Length == 0)
+        var useEnterpriseOverlay = candidates.Length == 0 && enterpriseDonor is not null;
+        if (candidates.Length == 0 && !useEnterpriseOverlay)
             throw new FileNotFoundException($"Не найден совместимый {productFamily} Language Pack ru-RU для {image.NormalizedArchitecture}, build {image.BuildFamily}.");
+        if (useEnterpriseOverlay)
+        {
+            if (!allowPartialLocalization)
+                throw new InvalidOperationException("Режим B разрешён только вместе с явным разрешением частичной локализации.");
+            if (!EnterpriseDonorOverlayService.IsEligibleDonor(enterpriseDonor!, image))
+                throw new InvalidDataException("Enterprise-донор режима B не совпадает с целевым IoT-образом по версии, архитектуре или языку.");
+        }
 
         var mount = Path.Combine(work, $"mount_install_{image.Index}");
         Directory.CreateDirectory(mount);
         var mounted = false;
         string? selected = null;
         Exception? lastError = null;
+        EnterpriseOverlayReport? overlayReport = null;
+        var ruRuConfirmed = false;
         var capabilityResults = new List<CapabilityAudit>();
         try
         {
-            foreach (var candidate in candidates)
+            if (useEnterpriseOverlay)
+            {
+                ct.ThrowIfCancellationRequested();
+                await _runner.RunAsync("dism.exe", ["/Mount-Image", $"/ImageFile:{imageFile}", $"/Index:{image.Index}", $"/MountDir:{mount}", "/CheckIntegrity"],
+                    cancellationToken: ct, timeout: TimeSpan.FromMinutes(25));
+                mounted = true;
+                if (!string.IsNullOrWhiteSpace(driverDirectory))
+                {
+                    log?.Invoke($"Индекс {image.Index}: интегрирую INF-драйверы из {driverDirectory}.");
+                    await _runner.RunAsync("dism.exe",
+                        [$"/Image:{mount}", "/Add-Driver", $"/Driver:{Path.GetFullPath(driverDirectory)}", "/Recurse"],
+                        cancellationToken: ct, timeout: TimeSpan.FromMinutes(60));
+                }
+                await ApplyUpdatesAsync(mount, updates, "before_language", ct, log);
+                log?.Invoke("Режим B: совместимый CAB не найден; запускаю экспериментальный перенос ресурсов из Enterprise-донорского индекса.");
+                overlayReport = await new EnterpriseDonorOverlayService(_runner)
+                    .ApplyAsync(enterpriseDonor!, image, mount, work, ct, log, resourceManifestDirectory);
+                selected = "Mode B: Enterprise donor file overlay";
+            }
+            else foreach (var candidate in candidates)
             {
                 ct.ThrowIfCancellationRequested();
                 await _runner.RunAsync("dism.exe", ["/Mount-Image", $"/ImageFile:{imageFile}", $"/Index:{image.Index}", $"/MountDir:{mount}", "/CheckIntegrity"],
@@ -154,15 +184,26 @@ public sealed class WindowsImageService(ProcessRunner runner)
                 "/Set-AllIntl:ru-RU", "/Set-UILang:ru-RU", "/Set-UserLocale:ru-RU",
                 "/Set-SysLocale:ru-RU", "/Set-InputLocale:0419:00000419"
             })
-                await _runner.RunAsync("dism.exe", [$"/Image:{mount}", locale], cancellationToken: ct, timeout: TimeSpan.FromMinutes(10));
+            {
+                var localeResult = await _runner.RunAsync("dism.exe", [$"/Image:{mount}", locale],
+                    cancellationToken: ct, throwOnError: !useEnterpriseOverlay, timeout: TimeSpan.FromMinutes(10));
+                if (useEnterpriseOverlay && localeResult.ExitCode != 0)
+                    log?.Invoke($"Режим B: DISM отклонил {locale}; это ожидаемо для незарегистрированного пакета, настройка языка не подтверждена.");
+            }
 
             var sysUi = await _runner.RunAsync("dism.exe", [$"/Image:{mount}", "/Set-SysUILang:ru-RU"],
                 cancellationToken: ct, throwOnError: false, timeout: TimeSpan.FromMinutes(10));
             log?.Invoke(sysUi.ExitCode == 0 ? "Preferred system UI language настроен." : "DISM не поддерживает /Set-SysUILang; продолжаю.");
 
-            var intl = await _runner.RunAsync("dism.exe", [$"/Image:{mount}", "/Get-Intl"], cancellationToken: ct);
-            if (!intl.StandardOutput.Contains("ru-ru", StringComparison.OrdinalIgnoreCase))
+            var intl = await _runner.RunAsync("dism.exe", [$"/Image:{mount}", "/Get-Intl"],
+                cancellationToken: ct, throwOnError: !useEnterpriseOverlay);
+            ruRuConfirmed = DonorLanguageImageInspector.ContainsRussianInstalledLanguage(intl.StandardOutput);
+            if (!ruRuConfirmed && !useEnterpriseOverlay)
                 throw new InvalidOperationException($"DISM не подтвердил ru-RU для индекса {image.Index}.");
+            if (useEnterpriseOverlay && !ruRuConfirmed)
+                log?.Invoke("Режим B: DISM /Get-Intl не подтверждает ru-RU как установленный язык. Перенос файлов не регистрирует CBS Language Pack; ISO будет помечен как экспериментальный/частичный.");
+            else if (useEnterpriseOverlay)
+                log?.Invoke("Режим B: DISM сообщает ru-RU в языковом состоянии образа; CBS-регистрация всё равно требует отдельной проверки.");
 
             var lxpResults = await new LocalExperiencePackService(_runner)
                 .ProvisionAsync(mount, lxpDirectories, image.NormalizedArchitecture, ct, log);
@@ -186,11 +227,20 @@ public sealed class WindowsImageService(ProcessRunner runner)
                 cancellationToken: ct, timeout: TimeSpan.FromMinutes(60));
             mounted = false;
 
-            await using var stream = File.OpenRead(selected);
-            var hash = Convert.ToHexString(await SHA256.HashDataAsync(stream, ct)).ToLowerInvariant();
+            var hash = overlayReport?.ManifestSha256;
+            if (hash is null)
+            {
+                await using var stream = File.OpenRead(selected!);
+                hash = Convert.ToHexString(await SHA256.HashDataAsync(stream, ct)).ToLowerInvariant();
+            }
             Audit.Add(new ImageAudit(Path.GetFileName(imageFile), image.Index, image.NormalizedArchitecture,
-                image.Version, Path.GetFileName(selected), hash, true, capabilityResults, winReAudit, lxpResults));
-            log?.Invoke($"Индекс {image.Index} локализован.");
+                image.Version, selected!, hash, ruRuConfirmed, capabilityResults, winReAudit, lxpResults,
+                useEnterpriseOverlay ? "experimental-enterprise-file-overlay" : "microsoft-cab",
+                overlayReport?.ManifestPath));
+            if (useEnterpriseOverlay)
+                log?.Invoke($"Индекс {image.Index}: применён экспериментальный режим B; манифест ресурсов {overlayReport!.ManifestPath}.");
+            else
+                log?.Invoke($"Индекс {image.Index} локализован.");
         }
         catch
         {

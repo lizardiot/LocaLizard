@@ -31,6 +31,7 @@ public sealed class MainForm : Form
     private readonly CheckBox split = new() { Text = "Разбить install.wim на SWM (FAT32)", AutoSize = true };
     private readonly CheckBox hyperv = new() { Text = "Необязательно: проверить ISO в Hyper-V (120 секунд)", AutoSize = true };
     private readonly CheckBox allowPartial = new() { Text = "Разрешить частичную локализацию", AutoSize = true };
+    private readonly CheckBox enterpriseDonorOverlay = new() { Text = "Экспериментальный режим B: перенос русских ресурсов из Enterprise-донора при отсутствии CAB", AutoSize = true };
     private readonly Button preflight = new() { Text = "Предварительная проверка…", AutoSize = true };
     private readonly Button exportProfile = new() { Text = "Сохранить профиль…", AutoSize = true };
     private readonly Button importProfile = new() { Text = "Загрузить профиль…", AutoSize = true };
@@ -279,6 +280,8 @@ public sealed class MainForm : Form
         var localizationOptions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(2), Margin = new Padding(0) };
         localizationOptions.Controls.Add(setup);
         localizationOptions.Controls.Add(allowPartial);
+        localizationOptions.Controls.Add(enterpriseDonorOverlay);
+        localizationOptions.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(850, 0), ForeColor = Color.DarkOrange, Text = "Режим B не устанавливает подписанный Language Pack и не регистрирует его в CBS. Использовать только для тестовых образов; требуется включить частичную локализацию. Результат не считается поддерживаемой установкой языка." });
         AddSection(createStack, "Локализация", "Полная локализация Setup / WinPE включена по умолчанию. Частичная локализация требует отдельного явного разрешения.", localizationOptions);
         tabs.TabPages.Add(createTab);
 
@@ -580,7 +583,8 @@ public sealed class MainForm : Form
         RunHyperVTest = hyperv.Checked,
         DriverDirectory = string.IsNullOrWhiteSpace(drivers.Text) ? null : drivers.Text.Trim(),
         UnattendFile = string.IsNullOrWhiteSpace(unattend.Text) ? null : unattend.Text.Trim(),
-        AllowPartialLocalization = allowPartial.Checked
+        AllowPartialLocalization = allowPartial.Checked,
+        EnableEnterpriseDonorOverlay = enterpriseDonorOverlay.Checked
     };
 
     private void LoadSettings()
@@ -602,6 +606,7 @@ public sealed class MainForm : Form
         split.Checked = saved.SplitWim;
         hyperv.Checked = saved.RunHyperVTest;
         allowPartial.Checked = saved.AllowPartialLocalization;
+        enterpriseDonorOverlay.Checked = saved.EnableEnterpriseDonorOverlay;
     }
 
     private void SaveSettings()
@@ -625,7 +630,8 @@ public sealed class MainForm : Form
                 RunHyperVTest = hyperv.Checked,
                 DriverDirectory = drivers.Text.Trim(),
                 UnattendFile = unattend.Text.Trim(),
-                AllowPartialLocalization = allowPartial.Checked
+                AllowPartialLocalization = allowPartial.Checked,
+                EnableEnterpriseDonorOverlay = enterpriseDonorOverlay.Checked
             });
         }
         catch (Exception ex) { AppendLog("Не удалось сохранить настройки: " + ex.Message); }

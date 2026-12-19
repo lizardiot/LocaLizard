@@ -50,6 +50,11 @@ public static class BuildPreflightService
                 ? "Необязательная проверка загрузки включена; она выполняется после создания и статической проверки ISO."
                 : "Необязательная проверка загрузки отключена; она не требуется для создания ISO.");
 
+        if (options.EnableEnterpriseDonorOverlay && !options.AllowPartialLocalization)
+            Add("error", "Режим B", "Экспериментальный перенос файлов не регистрирует CBS Language Pack. Для продолжения обязательно включите «Разрешить частичную локализацию».");
+        if (options.EnableEnterpriseDonorOverlay && string.IsNullOrWhiteSpace(options.DonorIso))
+            Add("error", "Режим B", "Для режима B требуется отдельный ISO-донор Windows Enterprise с установленным ru-RU.");
+
         if (!string.IsNullOrWhiteSpace(options.LxpDirectory))
         {
             if (!Directory.Exists(options.LxpDirectory))
@@ -231,6 +236,23 @@ public static class BuildPreflightService
                         t.BuildFamily == d.BuildFamily && t.NormalizedArchitecture == d.NormalizedArchitecture));
                     var compatibleLanguagePacks = await DonorLanguagePackScanner.FindCompatiblePackagesAsync(
                         donorRoot, images, new ProcessRunner(), ct);
+                    var eligibleModeBDonors = 0;
+                    if (options.EnableEnterpriseDonorOverlay)
+                    {
+                        var inspectionWork = Path.Combine(Path.GetTempPath(), "LocaLizard_Preflight_" + Guid.NewGuid().ToString("N"));
+                        Directory.CreateDirectory(inspectionWork);
+                        try
+                        {
+                            var inventory = await DonorLanguageImageInspector.InspectAsync(
+                                donorRoot, inspectionWork, imageService, new ProcessRunner(), ct);
+                            eligibleModeBDonors = images.Count(target =>
+                                EnterpriseDonorOverlayService.FindEligibleDonor(inventory, target) is not null);
+                        }
+                        finally
+                        {
+                            try { Directory.Delete(inspectionWork, true); } catch { }
+                        }
+                    }
                     if (compatibleImage && compatibleLanguagePacks.Count > 0)
                     {
                         Add("info", "Совместимость ISO-донора",
@@ -245,6 +267,18 @@ public static class BuildPreflightService
                     {
                         Add("warning", "Языковой пакет ISO-донора",
                             "Совпадающий install.wim/install.esd найден, но отдельный ru-RU Language Pack CAB не обнаружен. Русский язык, встроенный в WIM как базовый, нельзя экспортировать штатными командами DISM; будет использован другой доступный источник языкового пакета.");
+                    }
+                    if (options.EnableEnterpriseDonorOverlay)
+                    {
+                        if (compatibleLanguagePacks.Count > 0)
+                            Add("info", "Режим B",
+                                "Найден подписанный CAB: будет применён поддерживаемый режим A. Режим B не запускается, пока пакет доступен.");
+                        else if (eligibleModeBDonors > 0)
+                            Add("warning", "Режим B",
+                                $"Найдено строго совпадающих русских Enterprise-доноров для целевых индексов: {eligibleModeBDonors}. Будет выполнен неподдерживаемый файловый перенос; CBS-регистрация и успешная загрузка Windows не гарантируются.");
+                        else
+                            Add("error", "Режим B",
+                                "Не найден Enterprise-донор с установленным ru-RU и полностью совпадающими версией, build family и архитектурой IoT. Режим B не будет ослаблять проверку совместимости.");
                     }
                     else
                     {

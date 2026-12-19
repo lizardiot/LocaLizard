@@ -1,4 +1,4 @@
-# LocaLizard 0.7.2.3
+# LocaLizard 0.7.2.7
 
 <p align="center">
   <img src="assets/LocaLizard-logo.jpg" alt="LocaLizard logo" width="520">
@@ -6,13 +6,13 @@
 
 **LocaLizard** is a graphical utility for preparing Windows IoT Enterprise LTSC installation media with Russian as the default language.
 
-> **Version 0.7.2.3:** adds read-only inspection of every donor `install.wim`/`install.esd` index with DISM `/Get-Intl`. The application reports whether `ru-RU` is installed and identifies the default UI language without modifying the donor image. It does not export an embedded language from WIM/ESD into a CAB or copy Enterprise system files into IoT; the target image still requires compatible standalone LP/FOD packages.
+> **Version 0.7.2.7:** adds an explicitly experimental Mode B fallback for cases where no compatible, signed Language Pack CAB is available. After local cache, UUP Dump, and automatic catalogs are exhausted, it can copy selected ru-RU MUI trees, WinSxS language satellites/manifests, and verified CBS MUM/CAT pairs from a Russian Enterprise donor. The donor must be non-IoT Enterprise with the exact target version/revision and architecture. Mode B is off by default and requires explicit partial-localization consent. It is a file overlay, not a CBS Language Pack installation: package registration, Windows Update servicing, Setup/OOBE, and full language coverage are not guaranteed.
 
 ## Download
 
 - [Latest LocaLizard release](https://github.com/lizardiot/LocaLizard/releases/latest)
 - [All releases](https://github.com/lizardiot/LocaLizard/releases)
-- [LocaLizard.exe for Windows x64 — version 0.7.2.3](https://github.com/lizardiot/LocaLizard/releases/download/0.7.2.3/LocaLizard.exe)
+- [LocaLizard.exe for Windows x64 — version 0.7.2.7](https://github.com/lizardiot/LocaLizard/releases/download/0.7.2.7/LocaLizard.exe)
 
 ## Features
 
@@ -75,7 +75,10 @@ You do not need to install Python or development tools manually. The source ISO 
 
 ## Release history
 
-### [0.7.2.3](https://github.com/lizardiot/LocaLizard/releases/tag/0.7.2.3) — current release
+### [0.7.2.7](https://github.com/lizardiot/LocaLizard/releases/tag/0.7.2.7) — current release
+Adds opt-in Mode B as a restricted experimental fallback after verified CAB discovery fails. The donor inventory retains converted ESD images when needed; copied resources are limited to Russian MUI culture trees, WinSxS language satellites/manifests, and MUM/CAT CBS pairs whose catalog signature validates as Microsoft. Each target index receives a SHA-256 resource manifest and explicit warnings. Mode B requires partial localization and does not create CBS package registration. Smoke tests cover donor matching and resource selection; a real Enterprise-to-IoT ISO installation/VM boot has not been validated.
+
+### [0.7.2.3](https://github.com/lizardiot/LocaLizard/releases/tag/0.7.2.3) — previous release
 Added read-only inspection of each donor `install.wim`/`install.esd` index through DISM `/Get-Intl`. ESD files are temporarily exported to WIM for inspection, and the temporary file is removed afterward. The log reports whether `ru-RU` is installed and the default UI language. This detects the donor language; it does not export embedded language resources from WIM/ESD into a standalone CAB or copy Enterprise system files into IoT. The target IoT image still requires compatible standalone Microsoft LP/FOD packages. Automated tests cover DISM output parsing and general WIM/DISM operations; an end-to-end Enterprise ru-RU → IoT en-US ISO installation in a VM has not been performed or confirmed.
 
 ### [0.7.2.2](https://github.com/lizardiot/LocaLizard/releases/tag/0.7.2.2) — previous release

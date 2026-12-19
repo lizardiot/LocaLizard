@@ -4,7 +4,7 @@ namespace LocaLizard.Core;
 
 public sealed record DonorLanguageImageMatch(
     string ImageFile, int Index, string Name, int BuildFamily, string Architecture,
-    string DefaultUiLanguage, bool HasRussianLanguage);
+    string Version, string DefaultUiLanguage, bool HasRussianLanguage);
 
 /// <summary>
 /// Inspects the donor's actual Windows image language inventory. This does not
@@ -32,7 +32,8 @@ public static class DonorLanguageImageInspector
 
     public static async Task<IReadOnlyList<DonorLanguageImageMatch>> InspectAsync(
         string donorRoot, string workDirectory, WindowsImageService images,
-        ProcessRunner runner, CancellationToken ct, Action<string>? log = null)
+        ProcessRunner runner, CancellationToken ct, Action<string>? log = null,
+        bool retainConvertedEsd = false)
     {
         var sources = Path.Combine(donorRoot, "sources");
         if (!Directory.Exists(sources)) return [];
@@ -49,13 +50,16 @@ public static class DonorLanguageImageInspector
             var temporaryWim = false;
             if (Path.GetExtension(original).Equals(".esd", StringComparison.OrdinalIgnoreCase))
             {
-                imageFile = Path.Combine(workDirectory,
-                    "donor_language_" + Guid.NewGuid().ToString("N") + ".wim");
+                var convertedDirectory = Path.Combine(workDirectory, "donor_images");
+                if (retainConvertedEsd) Directory.CreateDirectory(convertedDirectory);
+                imageFile = retainConvertedEsd
+                    ? Path.Combine(convertedDirectory, Path.GetFileNameWithoutExtension(original) + "_" + Guid.NewGuid().ToString("N") + ".wim")
+                    : Path.Combine(workDirectory, "donor_language_" + Guid.NewGuid().ToString("N") + ".wim");
                 await runner.RunAsync("dism.exe",
                     ["/Export-Image", $"/SourceImageFile:{original}", "/All",
                      $"/DestinationImageFile:{imageFile}", "/Compress:max", "/CheckIntegrity"],
                     cancellationToken: ct, timeout: TimeSpan.FromHours(3));
-                temporaryWim = true;
+                temporaryWim = !retainConvertedEsd;
             }
 
             try
@@ -81,8 +85,8 @@ public static class DonorLanguageImageInspector
                         var ui = Regex.Match(intl.StandardOutput,
                             @"(?im)^\s*Default system UI language\s*:\s*([^\r\n]+)");
                         var uiLanguage = ui.Success ? ui.Groups[1].Value.Trim() : "unknown";
-                        var item = new DonorLanguageImageMatch(original, info.Index, info.Name,
-                            info.BuildFamily, info.NormalizedArchitecture, uiLanguage, hasRussian);
+                        var item = new DonorLanguageImageMatch(imageFile, info.Index, info.Name,
+                            info.BuildFamily, info.NormalizedArchitecture, info.Version, uiLanguage, hasRussian);
                         matches.Add(item);
                         log?.Invoke(hasRussian
                             ? $"ISO-донор: в {Path.GetFileName(original)}, индекс {info.Index} ({info.Name}) обнаружен установленный ru-RU; default UI={uiLanguage}."

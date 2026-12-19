@@ -28,6 +28,7 @@ public sealed record AppSettings
     [JsonPropertyName("driver_directory")] public string DriverDirectory { get; init; } = "";
     [JsonPropertyName("unattend_file")] public string UnattendFile { get; init; } = "";
     [JsonPropertyName("allow_partial_localization")] public bool AllowPartialLocalization { get; init; }
+    [JsonPropertyName("enterprise_donor_overlay")] public bool EnableEnterpriseDonorOverlay { get; init; }
 }
 
 public static class SettingsStore
