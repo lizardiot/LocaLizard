@@ -65,7 +65,7 @@
 - Static validation checks the ISO structure and whether images can be read, but cannot guarantee installation on every hardware configuration. An additional test in a separate VM or on a test device is recommended, but is not a build or release requirement. OOBE can affect the preferred UI language of the first user.
 ## Running the application
 
-1. Download `LocaLizard.exe` from the [0.7.2.3 release](https://github.com/lizardiot/LocaLizard/releases/tag/0.7.2.3).
+1. Download `LocaLizard.exe` from the [latest release](https://github.com/lizardiot/LocaLizard/releases/latest).
 2. Run the application. The main window runs without elevation: drag the target ISO into the first drop zone and the Russian donor ISO into the separate zone in the language-components section. Approve the UAC prompt when the application starts an operation that requires administrator privileges.
 3. Select the source Windows ISO, output ISO path, and working directory.
 4. If needed, specify a Russian ISO source, FOD / Language and Optional Features sources, and an update catalog.
