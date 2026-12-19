@@ -54,6 +54,8 @@ public sealed class IsoBuildService
         var journal = new BuildJournal(Path.Combine(work, "build-state.json"), source, output);
         var sourceMounted = false;
         var donorMounted = false;
+        string? activeDonorIso = null;
+        IReadOnlyList<DonorLanguageImageMatch> donorLanguageInventory = [];
         try
         {
             await journal.RecordAsync("started", "in_progress", "Проверка параметров завершена; рабочая копия создаётся.", ct);
@@ -107,17 +109,25 @@ public sealed class IsoBuildService
                 Status?.Invoke("Проверяю русский ISO-донор…");
                 var donorRoot = await MountIsoAsync(donor, ct);
                 donorMounted = true;
-                var donorLanguageInventory = await DonorLanguageImageInspector.InspectAsync(
-                    donorRoot, work, _images, _runner, ct, message => Log?.Invoke(message));
+                activeDonorIso = donor;
+                donorLanguageInventory = await DonorLanguageImageInspector.InspectAsync(
+                    donorRoot, work, _images, _runner, ct, message => Log?.Invoke(message),
+                    retainConvertedEsd: options.EnableEnterpriseDonorOverlay);
                 var russianDonorIndexes = donorLanguageInventory.Count(x => x.HasRussianLanguage);
                 if (russianDonorIndexes == 0)
                     Log?.Invoke("В install.wim/install.esd ISO-донора не подтверждён установленный ru-RU. Проверю отдельные CAB; если их нет, русский LP/FOD будут получены из проверенных источников для целевой IoT-сборки.");
                 else
-                    Log?.Invoke($"В ISO-доноре подтверждён установленный ru-RU в индексах Windows: {russianDonorIndexes}. Для IoT-образа будут применены отдельные совместимые пакеты Microsoft, а не скопированные системные файлы.");
+                    Log?.Invoke($"В ISO-доноре подтверждён установленный ru-RU в индексах Windows: {russianDonorIndexes}. Для обычной локализации используются отдельные совместимые Microsoft-пакеты.");
                 await ImportDonorPackagesAsync(donorRoot, imagePlan, packageRoot, work, ct);
-                await DismountIsoAsync(donor);
+                if (options.EnableEnterpriseDonorOverlay)
+                    Log?.Invoke("Режим B включён: ISO-донор останется подключённым до завершения обработки индексов, чтобы при отсутствии CAB можно было смонтировать проверенный Enterprise WIM.");
+                else
+                {
+                    await DismountIsoAsync(donor);
+                    donorMounted = false;
+                    activeDonorIso = null;
+                }
                 await journal.RecordAsync("donor_checked", "completed", "Проверка и импорт пакетов ISO-донора завершены.", ct);
-                donorMounted = false;
             }
 
             var packages = FindPackages(packageRoot);
@@ -210,8 +220,12 @@ public sealed class IsoBuildService
                     packages.AddRange(downloaded);
                     candidates = await FindVerifiedMatchingPackagesAsync(packages, item.Info, options.PackageDirectory, ct);
                 }
-                if (candidates.Count == 0)
-                    throw new FileNotFoundException($"Нет проверенного совместимого ru-RU Language Pack для индекса {item.Info.Index} ({PackageCompatibilityService.ProductFamily(item.Info)}, {item.Info.BuildFamily}/{item.Info.NormalizedArchitecture}).");
+                var donorFallback = candidates.Count == 0 && options.EnableEnterpriseDonorOverlay
+                    ? EnterpriseDonorOverlayService.FindEligibleDonor(donorLanguageInventory, item.Info)
+                    : null;
+                if (candidates.Count == 0 && donorFallback is null)
+                    throw new FileNotFoundException(
+                        $"Нет проверенного совместимого ru-RU Language Pack для индекса {item.Info.Index} ({PackageCompatibilityService.ProductFamily(item.Info)}, {item.Info.BuildFamily}/{item.Info.NormalizedArchitecture}); строго совместимый Enterprise-донор режима B также не найден.");
 
                 var fodForImage = fodByTarget.GetValueOrDefault((item.Info.BuildFamily, item.Info.NormalizedArchitecture));
                 Status?.Invoke($"Локализую {Path.GetFileName(item.File)}, индекс {item.Info.Index}…");
@@ -220,11 +234,18 @@ public sealed class IsoBuildService
                     mount => _winre.LocalizeAsync(mount, item.Info.NormalizedArchitecture, fodForImage,
                         updatePlan, ct, message => Log?.Invoke(message)),
                     options.DriverDirectory, options.UnattendFile, options.AllowPartialLocalization,
-                    lxpRoots);
+                    lxpRoots, donorFallback);
                 completed++;
                 await journal.RecordAsync("install_index_" + item.Info.Index, "completed",
                     $"{Path.GetFileName(item.File)}; build={item.Info.BuildFamily}; arch={item.Info.NormalizedArchitecture}", ct);
                 Status?.Invoke($"Обработано индексов: {completed}/{imagePlan.Count}");
+            }
+
+            if (donorMounted && activeDonorIso is not null)
+            {
+                await DismountIsoAsync(activeDonorIso);
+                donorMounted = false;
+                activeDonorIso = null;
             }
 
             LocalizationStep setupAudit = new("disabled");
@@ -314,7 +335,7 @@ public sealed class IsoBuildService
         {
             try { await journal.RecordAsync("failed", "error", ex.ToString(), CancellationToken.None); } catch { }
             if (sourceMounted) await SafeDismountAsync(source);
-            if (donorMounted && options.DonorIso is not null) await SafeDismountAsync(options.DonorIso);
+            if (donorMounted && activeDonorIso is not null) await SafeDismountAsync(activeDonorIso);
             try { if (File.Exists(partialOutput)) File.Delete(partialOutput); } catch { }
             throw;
         }
