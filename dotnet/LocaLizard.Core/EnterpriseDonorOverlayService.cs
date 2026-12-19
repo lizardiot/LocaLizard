@@ -68,7 +68,8 @@ public sealed class EnterpriseDonorOverlayService(ProcessRunner runner)
         string targetMount,
         string workDirectory,
         CancellationToken ct,
-        Action<string>? log = null)
+        Action<string>? log = null,
+        string? manifestDirectory = null)
     {
         if (!IsEligibleDonor(donor, target))
             throw new InvalidDataException(
@@ -91,8 +92,12 @@ public sealed class EnterpriseDonorOverlayService(ProcessRunner runner)
                 cancellationToken: ct, timeout: TimeSpan.FromMinutes(60));
             mounted = true;
 
+            var reportDirectory = string.IsNullOrWhiteSpace(manifestDirectory)
+                ? Path.Combine(workDirectory, "mode_b_overlay")
+                : Path.GetFullPath(manifestDirectory);
+            Directory.CreateDirectory(reportDirectory);
             var report = await HarvestAsync(donorMount, targetMount, donor, target,
-                workDirectory, ct, log);
+                reportDirectory, ct, log);
             log?.Invoke($"Режим B: перенесено файлов {report.FilesCopied}, уже совпадало {report.FilesAlreadyPresent}, объём {report.BytesCopied / 1024d / 1024d:F1} MiB.");
             log?.Invoke("Режим B не регистрирует Language Pack в CBS и не гарантирует дальнейшее обслуживание образа через Windows Update/DISM.");
             return report;
@@ -145,7 +150,7 @@ public sealed class EnterpriseDonorOverlayService(ProcessRunner runner)
         string targetRoot,
         DonorLanguageImageMatch donor,
         ImageInfo target,
-        string workDirectory,
+        string manifestDirectory,
         CancellationToken ct,
         Action<string>? log)
     {
@@ -182,7 +187,7 @@ public sealed class EnterpriseDonorOverlayService(ProcessRunner runner)
         if (candidates.Count == 0)
             throw new InvalidDataException("В Enterprise-доноре не найдено ни одного поддерживаемого ru-RU MUI/WinSxS/CBS-файла для режима B.");
 
-        var work = Path.Combine(workDirectory, "mode_b_overlay");
+        var work = manifestDirectory;
         Directory.CreateDirectory(work);
         var planned = new List<EnterpriseOverlayFile>();
         var conflicts = new List<string>();
@@ -256,7 +261,10 @@ public sealed class EnterpriseDonorOverlayService(ProcessRunner runner)
             "Структурная проверка WIM не доказывает, что язык станет доступен как установленный, что Setup/OOBE будет полностью русским или что Windows Update сможет обслуживать образ."
         };
 
-        var manifestPath = Path.Combine(work, $"index-{target.Index}-resource-manifest.json");
+        var safeTargetName = new string(target.Name.Select(ch => char.IsLetterOrDigit(ch) ? ch : '_').ToArray());
+        var manifestPath = Path.Combine(work, $"index-{target.Index}-{safeTargetName}-resource-manifest.json");
+        if (File.Exists(manifestPath))
+            throw new IOException("Ресурсный манифест режима B уже существует; используйте новый каталог отчётов: " + manifestPath);
         var manifest = new
         {
             schema_version = 1,
