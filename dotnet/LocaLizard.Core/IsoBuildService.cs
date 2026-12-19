@@ -404,9 +404,10 @@ public sealed class IsoBuildService
             }
         }
 
+        UpdatePlan? updatePlan = null;
         try
         {
-            var updatePlan = string.IsNullOrWhiteSpace(options.UpdatesDirectory)
+            updatePlan = string.IsNullOrWhiteSpace(options.UpdatesDirectory)
                 ? null : await UpdateManifestValidator.LoadAsync(options.UpdatesDirectory, ct: ct);
             var packages = FindPackages(options.PackageDirectory);
             for (var i = 0; i < imagePlan.Count; i++)
