@@ -5,6 +5,12 @@ on:
   push:
     branches: [main]
     paths:
+      - "global.json"
+      - "dotnet/**"
+      - "assets/LocaLizard.ico"
+      - "README.md"
+      - "README_EN.md"
+      - "CHANGELOG.md"
       - ".github/workflows/release-0.9.yml"
   workflow_dispatch:
 
