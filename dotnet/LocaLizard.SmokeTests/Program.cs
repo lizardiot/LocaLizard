@@ -31,7 +31,7 @@ var profileSample = new RunOptions
     AllowPartialLocalization = true
 };
 var versionedProfileJson = RunOptionsProfile.Serialize(profileSample);
-Check(versionedProfileJson.Contains("\\"SchemaVersion\\": 2", StringComparison.Ordinal),
+Check(versionedProfileJson.Contains("\"SchemaVersion\": 2", StringComparison.Ordinal),
     "profile export writes the current JSON schema version");
 var versionedProfile = RunOptionsProfile.DeserializeWithVersion(versionedProfileJson);
 Check(versionedProfile.SourceSchemaVersion == 2 && versionedProfile.Options == profileSample,
@@ -40,8 +40,8 @@ var legacyProfileJson = JsonSerializer.Serialize(profileSample);
 var legacyProfile = RunOptionsProfile.DeserializeWithVersion(legacyProfileJson);
 Check(legacyProfile.SourceSchemaVersion == 1 && legacyProfile.Options == profileSample,
     "legacy unversioned RunOptions profiles migrate as schema v1");
-var futureProfileJson = versionedProfileJson.Replace("\\"SchemaVersion\\": 2",
-    "\\"SchemaVersion\\": 99", StringComparison.Ordinal);
+var futureProfileJson = versionedProfileJson.Replace("\"SchemaVersion\": 2",
+    "\"SchemaVersion\": 99", StringComparison.Ordinal);
 Throws<InvalidDataException>(() => RunOptionsProfile.Deserialize(futureProfileJson),
     "a profile from a future schema is rejected without being overwritten");
 var currentProfile = profileSample with
@@ -114,7 +114,7 @@ try
     var publishedIso = Path.Combine(publisherFixture, "result.iso");
     var auditPath = publishedIso + ".localization-audit.json";
     await File.WriteAllBytesAsync(stagedIso, [1, 2, 3, 4, 5]);
-    await IsoBuildPublisher.PublishAsync(stagedIso, publishedIso, "{\\"sha256\\":\\"test\\"}", CancellationToken.None);
+    await IsoBuildPublisher.PublishAsync(stagedIso, publishedIso, """{"sha256":"test"}""", CancellationToken.None);
     Check(File.Exists(publishedIso) && !File.Exists(stagedIso),
         "ISO publisher atomically moves the verified staging file to the final name");
     Check(File.Exists(auditPath) && (await File.ReadAllTextAsync(auditPath)).Contains("test", StringComparison.Ordinal),
@@ -124,7 +124,7 @@ try
     var rejectedOverwrite = false;
     try
     {
-        await IsoBuildPublisher.PublishAsync(competingStage, publishedIso, "{\\"sha256\\":\\"new\\"}", CancellationToken.None);
+        await IsoBuildPublisher.PublishAsync(competingStage, publishedIso, """{"sha256":"new"}""", CancellationToken.None);
     }
     catch (IOException) { rejectedOverwrite = true; }
     Check(rejectedOverwrite && File.Exists(competingStage) &&
