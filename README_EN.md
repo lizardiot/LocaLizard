@@ -92,7 +92,7 @@ You do not need to install Python or development tools manually. The source ISO 
 
 ## Release history
 
-### [0.9.3.6](https://github.com/lizardiot/LocaLizard/releases/tag/0.9.3.6) — target release
+### [0.9.3.6](https://github.com/lizardiot/LocaLizard/releases/tag/0.9.3.6) — current release
 Improves ISO/WIM build reliability, audit/profile persistence, logging, language workflows, and cancellation handling. Adds versioned JSON profiles with a change preview, interrupted-build diagnostics, interactive preflight review, per-index progress, PowerShell scenario contract tests, and a shared CI/release workflow using an immutable tag. Real installation validation against licensed media and the project's licensing decision still require separate confirmation.
 
 
@@ -132,7 +132,7 @@ Fixed the invalid DISM system-locale switch (/Set-SysLocale replaces /Set-System
 Fixed Microsoft CDN ESD download handling and installed the extracted base Client Language Pack directly through update.mum with integrity verification.
 
 
-### [0.1.1.3](https://github.com/lizardiot/LocaLizard/releases/tag/0.1.1.3) — current release
+### [0.1.1.3](https://github.com/lizardiot/LocaLizard/releases/tag/0.1.1.3) — previous release
 Fixed Microsoft Delivery CDN downloads when the final URL remains HTTP: the exact Microsoft CDN host/path is accepted only when UUP metadata provides a valid SHA-1 and expected file size. Base Client Language Pack ESD files are now extracted by DISM and installed directly through `update.mum`, without rebuilding a CAB; the extracted manifest is cached and verified. Added regression tests for the HTTP integrity policy and update.mum discovery.
 
 ### [0.1.1.1](https://github.com/lizardiot/LocaLizard/releases/tag/0.1.1.1) — previous release
