@@ -137,9 +137,9 @@ public sealed class IoTLanguageAssistantForm : Form
             File.WriteAllText(dialog.FileName, script, new UTF8Encoding(true));
             status.Text = "Сценарий сохранён: " + dialog.FileName;
             MessageBox.Show(this, "Сценарий сохранён. Проверьте его содержимое, затем запустите в Windows PowerShell 5.1 x64 от имени администратора. Нужен Windows ADK Deployment Tools. Исходные ISO не изменяются.",
-                AppInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                "LocaLizard", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, AppInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "LocaLizard", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
 
     private void SaveOnlineScript()
@@ -157,9 +157,9 @@ public sealed class IoTLanguageAssistantForm : Form
             File.WriteAllText(dialog.FileName, script, new UTF8Encoding(true));
             status.Text = "Сценарий сохранён: " + dialog.FileName;
             MessageBox.Show(this, "Сценарий сохранён. Запустите его в Windows PowerShell 5.1 x64 от имени администратора на установленной Windows IoT Enterprise LTSC. После применения настроек перезагрузите компьютер.",
-                AppInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                "LocaLizard", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, AppInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "LocaLizard", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
 
     private static string ValidateFile(string value, string extension, string label)
