@@ -1,3 +1,4 @@
+# Archived .NET 8 / 0.2.2.8 workflow. Current .NET 10 releases use dotnet-verify.yml and release-0.9.yml.
 name: Publish LocaLizard CSharp 0.2.2.8
 
 on:

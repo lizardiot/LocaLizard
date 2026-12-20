@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -18,6 +19,7 @@ public sealed class IsoBuildService
 
     public event Action<string>? Log;
     public event Action<string>? Status;
+    public event Action<BuildProgress>? Progress;
 
     public IsoBuildService()
     {
@@ -41,13 +43,29 @@ public sealed class IsoBuildService
         Directory.CreateDirectory(workRoot);
         Directory.CreateDirectory(packageRoot);
 
-        var required = new FileInfo(source).Length * 3.5 + 8L * 1024 * 1024 * 1024;
-        var free = new DriveInfo(Path.GetPathRoot(workRoot)!).AvailableFreeSpace;
-        if (free < required)
-            throw new IOException($"Недостаточно места: свободно {free:N0}, ориентировочно требуется {required:N0} байт.");
+        var sourceSize = new FileInfo(source).Length;
+        var workRequired = (long)(sourceSize * 3.5) + 8L * 1024 * 1024 * 1024;
+        if (!string.IsNullOrWhiteSpace(options.DonorIso) && File.Exists(options.DonorIso))
+            workRequired += (long)(new FileInfo(options.DonorIso).Length * 0.75);
+        workRequired += GetDirectorySize(options.UpdatesDirectory) + GetDirectorySize(options.FodDirectory) +
+                        GetDirectorySize(options.DriverDirectory);
+        var outputRequired = (long)(sourceSize * 1.2) + 512L * 1024 * 1024;
+        var workDrive = new DriveInfo(Path.GetPathRoot(workRoot)!);
+        var outputDrive = new DriveInfo(Path.GetPathRoot(output)!);
+        var sameDrive = string.Equals(workDrive.Name, outputDrive.Name, StringComparison.OrdinalIgnoreCase);
+        var workAvailable = workDrive.AvailableFreeSpace;
+        var outputAvailable = sameDrive ? workAvailable : outputDrive.AvailableFreeSpace;
+        var requiredOnWork = sameDrive ? workRequired + outputRequired : workRequired;
+        if (workAvailable < requiredOnWork)
+            throw new IOException($"Недостаточно места на рабочем диске {workDrive.Name}: доступно {workAvailable / (1024d * 1024 * 1024):N1} GiB, требуется ориентировочно {requiredOnWork / (1024d * 1024 * 1024):N1} GiB.");
+        if (!sameDrive && outputAvailable < outputRequired)
+            throw new IOException($"Недостаточно места на диске результата {outputDrive.Name}: доступно {outputAvailable / (1024d * 1024 * 1024):N1} GiB, требуется ориентировочно {outputRequired / (1024d * 1024 * 1024):N1} GiB.");
 
         var outputDirectory = Path.GetDirectoryName(output)!;
         var partialOutput = Path.Combine(outputDirectory, $".{Path.GetFileNameWithoutExtension(output)}.{Guid.NewGuid():N}.partial.iso");
+        var auditPath = output + ".localization-audit.json";
+        if (File.Exists(output)) throw new IOException("Выходной ISO уже существует; перезапись запрещена.");
+        if (File.Exists(auditPath)) throw new IOException("JSON-аудит для этого ISO уже существует; перезапись запрещена.");
         var work = Path.Combine(workRoot, "LocaLizard_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + Guid.NewGuid().ToString("N")[..8]);
         var media = Path.Combine(work, "media");
         Directory.CreateDirectory(media);
@@ -66,7 +84,8 @@ public sealed class IsoBuildService
             sourceMounted = true;
             var copy = await _runner.RunAsync("robocopy.exe",
                 [sourceRoot, media, "/E", "/COPY:DAT", "/DCOPY:DAT", "/A-:R", "/R:1", "/W:1", "/XJ", "/NFL", "/NDL", "/NP"],
-                cancellationToken: ct, throwOnError: false, timeout: TimeSpan.FromHours(2));
+                cancellationToken: ct, throwOnError: false, timeout: TimeSpan.FromHours(2),
+                maxCapturedCharacters: 50_000);
             if (copy.ExitCode >= 8) throw new IOException($"Robocopy завершился с кодом {copy.ExitCode}.");
             await DismountIsoAsync(source);
             sourceMounted = false;
@@ -197,56 +216,14 @@ public sealed class IsoBuildService
             foreach (var item in imagePlan)
             {
                 ct.ThrowIfCancellationRequested();
-                var candidates = await FindVerifiedMatchingPackagesAsync(packages, item.Info, options.PackageDirectory, ct);
-                if (candidates.Count == 0 && !PackageCompatibilityService.IsServer(PackageCompatibilityService.ProductFamily(item.Info)))
-                {
-                    Status?.Invoke($"Ищу Client Language Pack ru-RU через UUP Dump для {item.Info.BuildFamily}/{item.Info.NormalizedArchitecture}…");
-                    try
-                    {
-                        var downloaded = await _uup.DownloadRussianLanguagePackAsync(item.Info, packageRoot, _runner,
-                            message => Log?.Invoke(message), ct);
-                        packages.AddRange(downloaded);
-                        candidates = await FindVerifiedMatchingPackagesAsync(packages, item.Info, options.PackageDirectory, ct);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        Log?.Invoke($"UUP Dump не дал пригодный пакет; проверяю legacy-каталоги: {ex.Message}");
-                    }
-                }
-                if (candidates.Count == 0)
-                {
-                    Status?.Invoke($"Ищу ru-RU Language Pack в автоматических каталогах языковых пакетов для {item.Info.BuildFamily}/{item.Info.NormalizedArchitecture}…");
-                    try
-                    {
-                        var downloaded = await DiscoverAndDownloadLegacyLanguagePackAsync(item.Info, packageRoot, ct);
-                        packages.AddRange(downloaded);
-                        candidates = await FindVerifiedMatchingPackagesAsync(packages, item.Info, options.PackageDirectory, ct);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        Log?.Invoke("Автоматический поиск CAB не завершился успешно: " + ex.Message);
-                    }
-                }
-                var donorFallback = candidates.Count == 0 && options.EnableEnterpriseDonorOverlay
-                    ? EnterpriseDonorOverlayService.FindEligibleDonor(donorLanguageInventory, item.Info)
-                    : null;
-                if (candidates.Count == 0 && donorFallback is null)
-                    throw new FileNotFoundException(
-                        $"Нет проверенного совместимого ru-RU Language Pack для индекса {item.Info.Index} ({PackageCompatibilityService.ProductFamily(item.Info)}, {item.Info.BuildFamily}/{item.Info.NormalizedArchitecture}); строго совместимый Enterprise-донор режима B также не найден.");
-
-                var fodForImage = fodByTarget.GetValueOrDefault((item.Info.BuildFamily, item.Info.NormalizedArchitecture));
-                Status?.Invoke($"Локализую {Path.GetFileName(item.File)}, индекс {item.Info.Index}…");
-                await _images.ServiceAsync(item.File, item.Info, candidates, fodForImage,
-                    updatePlan, work, message => Log?.Invoke(message), ct,
-                    mount => _winre.LocalizeAsync(mount, item.Info.NormalizedArchitecture, fodForImage,
-                        updatePlan, ct, message => Log?.Invoke(message)),
-                    options.DriverDirectory, options.UnattendFile, options.AllowPartialLocalization,
-                    lxpRoots, donorFallback,
-                    Path.ChangeExtension(output, ".resource-manifests"));
+                await ProcessImageIndexAsync(item, packages, packageRoot, options, work, updatePlan,
+                    fodByTarget, lxpRoots, donorLanguageInventory, output, ct);
                 completed++;
                 await journal.RecordAsync("install_index_" + item.Info.Index, "completed",
                     $"{Path.GetFileName(item.File)}; build={item.Info.BuildFamily}; arch={item.Info.NormalizedArchitecture}", ct);
-                Status?.Invoke($"Обработано индексов: {completed}/{imagePlan.Count}");
+                var progressMessage = $"Обработано индексов: {completed}/{imagePlan.Count}";
+                Status?.Invoke(progressMessage);
+                Progress?.Invoke(new BuildProgress("install-index", completed, imagePlan.Count, progressMessage));
             }
 
             if (donorMounted && activeDonorIso is not null)
@@ -306,9 +283,40 @@ public sealed class IsoBuildService
                     ConfirmHyperVSetup ?? (_ => Task.FromResult(false)), ct, message => Log?.Invoke(message));
             }
             var outputHash = await ComputeSha256Async(partialOutput, ct);
-            if (File.Exists(output)) throw new IOException("Выходной ISO появился во время сборки; публикация отменена.");
-            File.Move(partialOutput, output, false);
-            await journal.RecordAsync("iso_published", "completed", "SHA-256: " + outputHash, ct);
+            var buildManifest = new
+            {
+                schema_version = 1,
+                application_version = AppInfo.Version,
+                source_iso_sha256 = sourceHash,
+                source_iso_name = Path.GetFileName(source),
+                output_sha256 = outputHash,
+                dism_file_version = GetToolFileVersion(Path.Combine(Environment.SystemDirectory, "dism.exe")),
+                adk_oscdimg_file_version = GetToolFileVersion(oscdimg),
+                target_indexes = imagePlan.Select(x => new
+                {
+                    image_file = Path.GetFileName(x.File),
+                    x.Info.Index,
+                    x.Info.Name,
+                    x.Info.Version,
+                    architecture = x.Info.NormalizedArchitecture
+                }).ToArray(),
+                update_packages = updatePlan?.Packages.Select(x => new { x.File, x.Kind, x.Sha256 }).ToArray() ?? [],
+                package_inventory = packages.Select(x => new { x.File, x.Kind, x.Sha256 }).ToArray(),
+                options = new
+                {
+                    options.ProcessSetup,
+                    options.SplitWim,
+                    options.RunHyperVTest,
+                    options.AllowPartialLocalization,
+                    options.EnableEnterpriseDonorOverlay,
+                    has_donor_iso = options.DonorIso is not null,
+                    has_fod_source = options.FodDirectory is not null,
+                    has_lxp_source = options.LxpDirectory is not null,
+                    has_updates = options.UpdatesDirectory is not null,
+                    has_driver_source = options.DriverDirectory is not null,
+                    has_unattend_file = options.UnattendFile is not null
+                }
+            };
             var audit = new
             {
                 application = AppInfo.Name,
@@ -323,10 +331,12 @@ public sealed class IsoBuildService
                 split_wim = splitReport,
                 hyperv_smoke_test = hypervAudit,
                 output_static_validation = verification,
+                build_manifest = buildManifest,
                 limitations = new[] { "Hyper-V screen verification is operator-confirmed, not automated." }
             };
-            var auditPath = Path.ChangeExtension(output, ".localization-audit.json");
-            await File.WriteAllTextAsync(auditPath, JsonSerializer.Serialize(audit, new JsonSerializerOptions { WriteIndented = true }), ct);
+            var auditJson = JsonSerializer.Serialize(audit, new JsonSerializerOptions { WriteIndented = true });
+            await IsoBuildPublisher.PublishAsync(partialOutput, output, auditJson, ct);
+            await journal.RecordAsync("iso_published", "completed", "SHA-256: " + outputHash, ct);
             await journal.RecordAsync("audit_written", "completed", auditPath, ct);
 
             if (!options.KeepWorkFiles)
@@ -341,7 +351,12 @@ public sealed class IsoBuildService
         }
         catch (Exception ex)
         {
-            try { await journal.RecordAsync("failed", "error", ex.ToString(), CancellationToken.None); } catch { }
+            var outputAlreadyPublished = File.Exists(output);
+            var stage = outputAlreadyPublished ? "published_report_failed" :
+                ex is OperationCanceledException ? "cancelled" : "failed";
+            var state = outputAlreadyPublished ? "partial_success" :
+                ex is OperationCanceledException ? "cancelled" : "error";
+            try { await journal.RecordAsync(stage, state, ex.ToString(), CancellationToken.None); } catch { }
             if (sourceMounted) await SafeDismountAsync(source);
             if (donorMounted && activeDonorIso is not null) await SafeDismountAsync(activeDonorIso);
             try { if (File.Exists(partialOutput)) File.Delete(partialOutput); } catch { }
@@ -465,16 +480,16 @@ public sealed class IsoBuildService
         var stagedInfos = await _images.GetImageInfoAsync(staged, ct);
         if (stagedInfos.Count != sourceInfos.Count)
             throw new InvalidDataException("После обслуживания изменилось число WIM-индексов; публикация результата отменена.");
-        var pending = outputWim + ".pending";
+        var pending = outputWim + "." + Guid.NewGuid().ToString("N") + ".pending";
         try
         {
-            File.Copy(staged, pending, true);
+            File.Copy(staged, pending, false);
             var pendingInfos = await _images.GetImageInfoAsync(pending, ct);
             if (pendingInfos.Count != sourceInfos.Count)
                 throw new InvalidDataException("Повторная проверка выходного WIM не прошла; итоговый файл не опубликован.");
-            File.Move(pending, outputWim);
+            File.Move(pending, outputWim, false);
         }
-        finally { try { File.Delete(pending); } catch { } }
+        finally { try { if (File.Exists(pending)) File.Delete(pending); } catch { } }
 
         var report = new
         {
@@ -489,8 +504,17 @@ public sealed class IsoBuildService
             update_plan = updatePlan?.Packages.Select(x => new { x.File, x.Kind, x.Sha256 }),
             limitations = new[] { "The WIM-only mode does not modify boot.wim or Windows Setup resources." }
         };
-        await File.WriteAllTextAsync(Path.ChangeExtension(outputWim, ".localization-audit.json"),
-            JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }), ct);
+        var auditPath = outputWim + ".localization-audit.json";
+        if (File.Exists(auditPath))
+            throw new IOException("JSON-аудит для выходного WIM уже существует; перезапись запрещена.");
+        var auditTemporary = auditPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await File.WriteAllTextAsync(auditTemporary,
+                JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }), ct);
+            File.Move(auditTemporary, auditPath, false);
+        }
+        finally { try { if (File.Exists(auditTemporary)) File.Delete(auditTemporary); } catch { } }
         if (!options.KeepWorkFiles)
         {
             try { Directory.Delete(work, true); }
@@ -591,16 +615,26 @@ public sealed class IsoBuildService
 
     private async Task<string> MountIsoAsync(string iso, CancellationToken ct)
     {
-        var escaped = iso.Replace("'", "''");
-        var script = "$d = Mount-DiskImage -StorageType ISO -ImagePath '" + escaped +
-                     "' -PassThru -ErrorAction Stop | Get-Volume | Where-Object DriveLetter | Select-Object -First 1; " +
-                     "if (-not $d) { throw 'ISO volume has no drive letter' }; Write-Output ($d.DriveLetter + ':')";
+        var fullPath = Path.GetFullPath(iso);
+        var escaped = fullPath.Replace("'", "''");
+        var script = "$image = Mount-DiskImage -StorageType ISO -ImagePath '" + escaped +
+                     "' -PassThru -ErrorAction Stop; try { " +
+                     "$volume = $image | Get-Volume -ErrorAction Stop | Where-Object DriveLetter | Select-Object -First 1; " +
+                     "if (-not $volume) { throw 'ISO volume has no drive letter' }; " +
+                     "Write-Output ($volume.DriveLetter + ':') " +
+                     "} catch { Dismount-DiskImage -ImagePath '" + escaped +
+                     "' -ErrorAction SilentlyContinue; throw }";
         var result = await _runner.RunAsync("powershell.exe",
             ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
             cancellationToken: ct, timeout: TimeSpan.FromMinutes(3));
         var drive = result.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
             .Select(x => x.Trim()).LastOrDefault(x => x.Length >= 2 && char.IsLetter(x[0]) && x[1] == ':');
-        return drive is null ? throw new IOException("Не удалось определить букву смонтированного ISO.") : drive + "\\";
+        if (drive is null)
+        {
+            await SafeDismountAsync(fullPath);
+            throw new IOException("Не удалось определить букву смонтированного ISO; подключение отменено.");
+        }
+        return drive + "\\";
     }
 
     private async Task DismountIsoAsync(string iso)
@@ -703,6 +737,70 @@ public sealed class IsoBuildService
             }
         }
         return [];
+    }
+
+    private async Task ProcessImageIndexAsync(
+        (string File, ImageInfo Info) item,
+        List<string> packages,
+        string packageRoot,
+        RunOptions options,
+        string work,
+        UpdatePlan? updatePlan,
+        IReadOnlyDictionary<(int BuildFamily, string Architecture), string?> fodByTarget,
+        IReadOnlyList<string> lxpRoots,
+        IReadOnlyList<DonorLanguageImageMatch> donorLanguageInventory,
+        string output,
+        CancellationToken ct)
+    {
+        var candidates = await FindVerifiedMatchingPackagesAsync(packages, item.Info, options.PackageDirectory, ct);
+        if (candidates.Count == 0 &&
+            !PackageCompatibilityService.IsServer(PackageCompatibilityService.ProductFamily(item.Info)))
+        {
+            Status?.Invoke($"Ищу Client Language Pack ru-RU через UUP Dump для {item.Info.BuildFamily}/{item.Info.NormalizedArchitecture}…");
+            try
+            {
+                var downloaded = await _uup.DownloadRussianLanguagePackAsync(item.Info, packageRoot, _runner,
+                    message => Log?.Invoke(message), ct);
+                packages.AddRange(downloaded);
+                candidates = await FindVerifiedMatchingPackagesAsync(packages, item.Info, options.PackageDirectory, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log?.Invoke($"UUP Dump не дал пригодный пакет; проверяю legacy-каталоги: {ex.Message}");
+            }
+        }
+
+        if (candidates.Count == 0)
+        {
+            Status?.Invoke($"Ищу ru-RU Language Pack в автоматических каталогах языковых пакетов для {item.Info.BuildFamily}/{item.Info.NormalizedArchitecture}…");
+            try
+            {
+                var downloaded = await DiscoverAndDownloadLegacyLanguagePackAsync(item.Info, packageRoot, ct);
+                packages.AddRange(downloaded);
+                candidates = await FindVerifiedMatchingPackagesAsync(packages, item.Info, options.PackageDirectory, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Log?.Invoke("Автоматический поиск CAB не завершился успешно: " + ex.Message);
+            }
+        }
+
+        var donorFallback = candidates.Count == 0 && options.EnableEnterpriseDonorOverlay
+            ? EnterpriseDonorOverlayService.FindEligibleDonor(donorLanguageInventory, item.Info)
+            : null;
+        if (candidates.Count == 0 && donorFallback is null)
+            throw new FileNotFoundException(
+                $"Нет проверенного совместимого ru-RU Language Pack для индекса {item.Info.Index} ({PackageCompatibilityService.ProductFamily(item.Info)}, {item.Info.BuildFamily}/{item.Info.NormalizedArchitecture}); строго совместимый Enterprise-донор режима B также не найден.");
+
+        var fodForImage = fodByTarget.GetValueOrDefault((item.Info.BuildFamily, item.Info.NormalizedArchitecture));
+        Status?.Invoke($"Локализую {Path.GetFileName(item.File)}, индекс {item.Info.Index}…");
+        await _images.ServiceAsync(item.File, item.Info, candidates, fodForImage,
+            updatePlan, work, message => Log?.Invoke(message), ct,
+            mount => _winre.LocalizeAsync(mount, item.Info.NormalizedArchitecture, fodForImage,
+                updatePlan, ct, message => Log?.Invoke(message)),
+            options.DriverDirectory, options.UnattendFile, options.AllowPartialLocalization,
+            lxpRoots, donorFallback,
+            Path.ChangeExtension(output, ".resource-manifests"));
     }
 
     private async Task<List<string>> FindVerifiedMatchingPackagesAsync(
@@ -850,9 +948,27 @@ public sealed class IsoBuildService
             throw new DirectoryNotFoundException("Каталог INF-драйверов не найден.");
         if (o.UnattendFile is not null && !File.Exists(o.UnattendFile))
             throw new FileNotFoundException("Файл unattend.xml не найден.", o.UnattendFile);
-        if (o.DriverDirectory is not null && !Directory.Exists(o.DriverDirectory))
-            throw new DirectoryNotFoundException("Каталог INF-драйверов не найден.");
-        if (o.UnattendFile is not null && !File.Exists(o.UnattendFile))
-            throw new FileNotFoundException("Файл unattend.xml не найден.", o.UnattendFile);
+    }
+
+    private static long GetDirectorySize(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return 0;
+        long total = 0;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+            {
+                try { total = checked(total + new FileInfo(file).Length); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OverflowException) { }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return total;
+    }
+
+    private static string? GetToolFileVersion(string path)
+    {
+        try { return File.Exists(path) ? FileVersionInfo.GetVersionInfo(path).FileVersion : null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
     }
 }

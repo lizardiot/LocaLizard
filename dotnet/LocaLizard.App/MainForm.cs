@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Security.Principal;
@@ -41,8 +42,13 @@ public sealed class MainForm : Form
     private readonly Button languageSources = new() { Text = "Онлайн-источники", AutoSize = true };
     private readonly Button manualImport = new() { Text = "Импорт пакетов", AutoSize = true };
     private readonly Button iotAssistant = new() { Text = "Дополнительные сценарии IoT", AutoSize = true };
+    private readonly Button recovery = new() { Text = "Диагностика прерванной сборки", AutoSize = true };
     private CancellationTokenSource? cancellation;
+    private bool closeAfterOperation;
     private readonly ElevatedLaunchRequest? launchRequest;
+    private readonly ConcurrentQueue<string> pendingLog = new();
+    private readonly System.Windows.Forms.Timer logFlushTimer = new() { Interval = 150 };
+    private StreamWriter? logFileWriter;
 
     public MainForm(ElevatedLaunchRequest? request = null)
     {
@@ -59,7 +65,46 @@ public sealed class MainForm : Form
         AttachIsoDrop(source, false);
         AttachIsoDrop(donor, true);
         Load += (_, _) => LoadSettings();
-        FormClosing += (_, _) => SaveSettings();
+        logFlushTimer.Tick += (_, _) => FlushPendingLog();
+        logFlushTimer.Start();
+        try
+        {
+            var logDirectory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "LocaLizard", "Logs");
+            Directory.CreateDirectory(logDirectory);
+            var logPath = Path.Combine(logDirectory, $"LocaLizard-{DateTime.Now:yyyyMMdd-HHmmss}.log");
+            logFileWriter = new StreamWriter(new FileStream(logPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+            {
+                AutoFlush = false
+            };
+            status.Text = "Полный журнал: " + logPath;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            status.Text = "Не удалось создать файл журнала: " + ex.Message;
+        }
+        FormClosing += (_, e) =>
+        {
+            if (cancellation is not null)
+            {
+                var choice = MessageBox.Show(this,
+                    "Сейчас выполняется операция DISM/ISO. Закрытие может прервать очистку и оставить подключённый образ.\n\nДа — запросить отмену и дождаться очистки; Нет — продолжить работу.",
+                    AppInfo.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (choice == DialogResult.Yes)
+                {
+                    closeAfterOperation = true;
+                    cancellation.Cancel();
+                }
+                e.Cancel = true;
+                return;
+            }
+            SaveSettings();
+            logFlushTimer.Stop();
+            while (!pendingLog.IsEmpty) FlushPendingLog();
+            try { logFileWriter?.Flush(); logFileWriter?.Dispose(); } catch { }
+            logFlushTimer.Dispose();
+        };
         Shown += async (_, _) => await ResumeElevatedRequestAsync();
         AllowDrop = true;
         DragEnter += (_, e) => e.Effect = e.Data?.GetDataPresent(DataFormats.FileDrop) == true ? DragDropEffects.Copy : DragDropEffects.None;
@@ -440,7 +485,7 @@ public sealed class MainForm : Form
 
         var toolsTab = CreatePage("Инструменты", "Инструменты и диагностика", "Вспомогательные операции вынесены отдельно, чтобы не перегружать основной сценарий создания ISO.", out var toolsStack);
         var toolButtons = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(2), Margin = new Padding(0) };
-        foreach (var button in new[] { preflight, patch, catalog, uupCheck, importProfile, exportProfile, languageSources, manualImport, iotAssistant })
+        foreach (var button in new[] { preflight, patch, catalog, uupCheck, importProfile, exportProfile, languageSources, manualImport, iotAssistant, recovery })
         {
             button.AutoSize = false;
             button.Width = 250;
@@ -521,6 +566,20 @@ public sealed class MainForm : Form
         languageSources.Click += (_, _) => ManageLanguageSources();
         manualImport.Click += (_, _) => ImportManualPackages();
         iotAssistant.Click += (_, _) => { using var dialog = new IoTLanguageAssistantForm(); dialog.ShowDialog(this); };
+        recovery.Click += (_, _) =>
+        {
+            var root = work.Text.Trim();
+            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+            {
+                MessageBox.Show(this, "Сначала укажите существующий рабочий каталог во вкладке ISO.", AppInfo.Name,
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                work.Focus();
+                return;
+            }
+            using var dialog = new BuildRecoveryForm(root);
+            dialog.ShowDialog(this);
+        };
+        recovery.Text = "Диагностика прерванных сборок";
         cancel.Click += (_, _) => cancellation?.Cancel();
 
         var appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocaLizard");
@@ -644,27 +703,46 @@ public sealed class MainForm : Form
             return;
         }
 
-        cancellation = new CancellationTokenSource();
-        SetBusy(true);
-        start.Enabled = false; patch.Enabled = false; catalog.Enabled = false; uupCheck.Enabled = false; preflight.Enabled = false; cancel.Enabled = true; log.Clear();
+        BeginOperation(clearLog: true);
         SaveSettings();
         try
         {
         var preflightReport = await Task.Run(() => BuildPreflightService.AnalyzeAsync(options, cancellation.Token));
         AppendLog(preflightReport.ToDisplayString());
-        if (!preflightReport.CanProceed)
-            throw new InvalidOperationException("Предварительная проверка обнаружила критические ошибки. Исправьте их и повторите запуск.");
-        if (MessageBox.Show(this, preflightReport.ToDisplayString() + Environment.NewLine + Environment.NewLine +
-            "Продолжить создание ISO?", AppInfo.Name, MessageBoxButtons.YesNo,
-            preflightReport.HasWarnings ? MessageBoxIcon.Warning : MessageBoxIcon.Question) != DialogResult.Yes)
+        using (var review = new PreflightReviewForm(
+            preflightReport,
+            () => Task.Run(() => BuildPreflightService.AnalyzeAsync(options, cancellation.Token)),
+            FocusPreflightItem))
         {
-            status.Text = "Сборка отменена после предварительной проверки.";
-            return;
+            if (review.ShowDialog(this) != DialogResult.OK)
+            {
+                status.Text = preflightReport.CanProceed
+                    ? "Сборка отменена после предварительной проверки."
+                    : "Сборка заблокирована до устранения ошибок предварительной проверки.";
+                return;
+            }
+            preflightReport = review.Report;
+            AppendLog(preflightReport.ToDisplayString());
         }
         var service = new IsoBuildService();
         service.ConfirmHyperVSetup = ConfirmHyperVSetupAsync;
         service.Log += AppendLog;
         service.Status += message => { if (!IsDisposed) BeginInvoke((Action)(() => status.Text = message)); };
+        service.Progress += progress =>
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            BeginInvoke((Action)(() =>
+            {
+                if (progress.Total > 0)
+                {
+                    activityProgress.Style = ProgressBarStyle.Continuous;
+                    activityProgress.Minimum = 0;
+                    activityProgress.Maximum = 100;
+                    activityProgress.Value = Math.Clamp(progress.Current * 100 / progress.Total, 0, 100);
+                }
+                status.Text = progress.Message;
+            }));
+        };
             var result = await Task.Run(() => service.RunAsync(options, cancellation.Token));
             AppendLog("Создан ISO: " + result);
             MessageBox.Show(this, "ISO успешно создан:" + Environment.NewLine + result, AppInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -682,9 +760,7 @@ public sealed class MainForm : Form
         }
         finally
         {
-            cancellation.Dispose(); cancellation = null;
-            SetBusy(false);
-            start.Enabled = true; patch.Enabled = true; catalog.Enabled = true; uupCheck.Enabled = true; preflight.Enabled = true; cancel.Enabled = false;
+            EndOperation();
         }
     }
 
@@ -838,9 +914,7 @@ public sealed class MainForm : Form
             return;
         }
 
-        cancellation = new CancellationTokenSource();
-        SetBusy(true);
-        start.Enabled = false; patch.Enabled = false; catalog.Enabled = false; cancel.Enabled = true; log.Clear();
+        BeginOperation(clearLog: true);
         SaveSettings();
         var service = new IsoBuildService();
         service.Log += AppendLog;
@@ -861,20 +935,15 @@ public sealed class MainForm : Form
         }
         finally
         {
-            cancellation.Dispose(); cancellation = null;
-            SetBusy(false);
-            start.Enabled = true; patch.Enabled = true; catalog.Enabled = true; cancel.Enabled = false;
+            EndOperation();
         }
     }
 
     private async Task CheckUupDumpAsync()
     {
         if (cancellation is not null) return;
-        cancellation = new CancellationTokenSource();
-        SetBusy(true);
-        start.Enabled = false; patch.Enabled = false; catalog.Enabled = false; uupCheck.Enabled = false; cancel.Enabled = true;
+        BeginOperation(clearLog: true);
         status.Text = "Проверяю доступность UUP Dump для LTSC…";
-        log.Clear();
         try
         {
             using var client = new UupDumpClient();
@@ -896,9 +965,7 @@ public sealed class MainForm : Form
         }
         finally
         {
-            cancellation.Dispose(); cancellation = null;
-            SetBusy(false);
-            start.Enabled = true; patch.Enabled = true; catalog.Enabled = true; uupCheck.Enabled = true; cancel.Enabled = false;
+            EndOperation();
         }
     }
 
@@ -967,9 +1034,7 @@ public sealed class MainForm : Form
             return;
         }
 
-        cancellation = new CancellationTokenSource();
-        SetBusy(true);
-        start.Enabled = false; patch.Enabled = false; catalog.Enabled = false; cancel.Enabled = true;
+        BeginOperation();
         SaveSettings();
         using var client = new MicrosoftUpdateCatalogClient();
         try
@@ -1132,8 +1197,7 @@ public sealed class MainForm : Form
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         try
         {
-            var json = JsonSerializer.Serialize(CurrentOptions(), new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(dialog.FileName, json);
+            RunOptionsProfile.WriteAtomic(dialog.FileName, CurrentOptions());
             status.Text = "Профиль сохранён: " + dialog.FileName;
         }
         catch (Exception ex)
@@ -1153,23 +1217,24 @@ public sealed class MainForm : Form
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         try
         {
-            var options = JsonSerializer.Deserialize<RunOptions>(File.ReadAllText(dialog.FileName))
-                ?? throw new InvalidDataException("Профиль пуст или имеет неверный формат.");
-            source.Text = options.SourceIso;
-            donor.Text = options.DonorIso ?? "";
-            output.Text = options.OutputIso;
-            work.Text = options.WorkDirectory;
-            packages.Text = options.PackageDirectory;
-            fod.Text = options.FodDirectory ?? "";
-            updates.Text = options.UpdatesDirectory ?? "";
-            drivers.Text = options.DriverDirectory ?? "";
-            unattend.Text = options.UnattendFile ?? "";
-            keep.Checked = options.KeepWorkFiles;
-            setup.Checked = options.ProcessSetup;
-            split.Checked = options.SplitWim;
-            hyperv.Checked = options.RunHyperVTest;
-            allowPartial.Checked = options.AllowPartialLocalization;
-            SaveSettings();
+            var options = RunOptionsProfile.Deserialize(File.ReadAllText(dialog.FileName));
+            var current = CurrentOptions();
+            var differences = RunOptionsProfile.DescribeDifferences(current, options);
+            if (differences.Count > 0)
+            {
+                var preview = string.Join(Environment.NewLine, differences.Take(14));
+                if (differences.Count > 14) preview += Environment.NewLine + $"… ещё {differences.Count - 14} изменений";
+                var choice = MessageBox.Show(this,
+                    "Отличия профиля (текущие значения → из файла):" + Environment.NewLine + preview +
+                    Environment.NewLine + Environment.NewLine +
+                    "Да — применить всё, включая пути. Нет — применить параметры сборки, сохранив текущие пути. Отмена — ничего не менять.",
+                    AppInfo.Name, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (choice == DialogResult.Cancel) return;
+                ApplyOptions(choice == DialogResult.No
+                    ? RunOptionsProfile.PreserveCurrentPaths(options, current)
+                    : options);
+            }
+            else ApplyOptions(options);
             status.Text = "Профиль загружен: " + dialog.FileName;
         }
         catch (Exception ex)
@@ -1177,6 +1242,23 @@ public sealed class MainForm : Form
             MessageBox.Show(this, "Не удалось загрузить профиль: " + ex.Message, AppInfo.Name,
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
+    }
+
+    private void FocusPreflightItem(PreflightItem item)
+    {
+        var key = (item.Name + " " + item.Detail).ToLowerInvariant();
+        Control target = key.Contains("unattend") ? unattend :
+            key.Contains("драйвер") ? drivers :
+            key.Contains("обнов") ? updates :
+            key.Contains("fod") ? fod :
+            key.Contains("lxp") || key.Contains("store") ? lxp :
+            key.Contains("пакет") ? packages :
+            key.Contains("донор") ? donor :
+            key.Contains("выход") || key.Contains("результат") ? output :
+            key.Contains("рабоч") || key.Contains("мест") ? work : source;
+        target.Focus();
+        if (target is TextBox textBox) textBox.SelectAll();
+        status.Text = "Выбрано поле: " + item.Name;
     }
 
     private async Task RunPreflightAsync(RunOptions? requestedOptions = null)
@@ -1194,18 +1276,22 @@ public sealed class MainForm : Form
             return;
         }
 
-        cancellation = new CancellationTokenSource();
-        SetBusy(true);
-        preflight.Enabled = false; start.Enabled = false; patch.Enabled = false;
-        catalog.Enabled = false; uupCheck.Enabled = false; cancel.Enabled = true;
+        BeginOperation();
         try
         {
             status.Text = "Проверяю ISO, источники, совместимость и свободное место…";
             var report = await Task.Run(() => BuildPreflightService.AnalyzeAsync(options, cancellation.Token));
             AppendLog(report.ToDisplayString());
-            status.Text = report.CanProceed ? "Предварительная проверка завершена." : "Найдены критические ошибки.";
-            MessageBox.Show(this, report.ToDisplayString(), AppInfo.Name, MessageBoxButtons.OK,
-                report.CanProceed ? (report.HasWarnings ? MessageBoxIcon.Warning : MessageBoxIcon.Information) : MessageBoxIcon.Error);
+            using var review = new PreflightReviewForm(
+                report,
+                () => Task.Run(() => BuildPreflightService.AnalyzeAsync(options, cancellation.Token)),
+                FocusPreflightItem);
+            var result = review.ShowDialog(this);
+            report = review.Report;
+            AppendLog(report.ToDisplayString());
+            status.Text = result == DialogResult.OK
+                ? "Предварительная проверка подтверждена; можно запускать сборку."
+                : report.CanProceed ? "Предварительная проверка закрыта без запуска." : "Найдены критические ошибки.";
         }
         catch (OperationCanceledException)
         {
@@ -1219,10 +1305,7 @@ public sealed class MainForm : Form
         }
         finally
         {
-            cancellation.Dispose(); cancellation = null;
-            SetBusy(false);
-            preflight.Enabled = true; start.Enabled = true; patch.Enabled = true;
-            catalog.Enabled = true; uupCheck.Enabled = true; cancel.Enabled = false;
+            EndOperation();
         }
     }
 
@@ -1289,14 +1372,102 @@ public sealed class MainForm : Form
     {
         if (IsDisposed) return;
         activityProgress.Visible = busy;
-        activityProgress.MarqueeAnimationSpeed = busy ? 24 : 0;
+        if (busy)
+        {
+            activityProgress.Style = ProgressBarStyle.Marquee;
+            activityProgress.MarqueeAnimationSpeed = 24;
+        }
+        else
+        {
+            activityProgress.MarqueeAnimationSpeed = 0;
+            activityProgress.Style = ProgressBarStyle.Continuous;
+            activityProgress.Value = 0;
+        }
+    }
+
+    private void BeginOperation(bool clearLog = false)
+    {
+        if (cancellation is not null)
+            throw new InvalidOperationException("Другая операция уже выполняется.");
+        cancellation = new CancellationTokenSource();
+        SetBusy(true);
+        start.Enabled = false;
+        patch.Enabled = false;
+        catalog.Enabled = false;
+        uupCheck.Enabled = false;
+        preflight.Enabled = false;
+        cancel.Enabled = true;
+        if (clearLog)
+        {
+            log.Clear();
+            while (pendingLog.TryDequeue(out _)) { }
+        }
+    }
+
+    private void EndOperation()
+    {
+        var completed = cancellation;
+        cancellation = null;
+        try { completed?.Dispose(); } catch { }
+        SetBusy(false);
+        start.Enabled = true;
+        patch.Enabled = true;
+        catalog.Enabled = true;
+        uupCheck.Enabled = true;
+        preflight.Enabled = true;
+        cancel.Enabled = false;
+        if (closeAfterOperation && !IsDisposed && IsHandleCreated)
+        {
+            closeAfterOperation = false;
+            BeginInvoke((Action)Close);
+        }
     }
 
     private void AppendLog(string message)
     {
         if (IsDisposed) return;
-        if (InvokeRequired) { BeginInvoke((Action)(() => AppendLog(message))); return; }
-        log.AppendText($"[{DateTime.Now:HH:mm:ss}] {message}{Environment.NewLine}");
-        log.SelectionStart = log.TextLength; log.ScrollToCaret();
+        pendingLog.Enqueue($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {message}");
+    }
+
+    private void FlushPendingLog()
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        var batch = new List<string>(256);
+        while (batch.Count < 1000 && pendingLog.TryDequeue(out var line))
+            batch.Add(line);
+        if (batch.Count == 0) return;
+
+        try
+        {
+            if (logFileWriter is not null)
+            {
+                foreach (var line in batch) logFileWriter.WriteLine(line);
+                logFileWriter.Flush();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or UnauthorizedAccessException)
+        {
+            try { logFileWriter?.Dispose(); } catch { }
+            logFileWriter = null;
+            status.Text = "Запись полного журнала остановлена: " + ex.Message;
+        }
+
+        var wasAtBottom = log.TextLength == 0 ||
+            log.GetCharIndexFromPosition(new Point(2, Math.Max(0, log.ClientSize.Height - 2))) >= log.TextLength - 2;
+        log.AppendText(string.Join(Environment.NewLine, batch) + Environment.NewLine);
+        if (log.TextLength > 400_000)
+        {
+            var removeThrough = log.Text.IndexOf('\n', log.TextLength - 300_000);
+            if (removeThrough > 0)
+            {
+                log.Select(0, removeThrough + 1);
+                log.SelectedText = "";
+            }
+        }
+        if (wasAtBottom)
+        {
+            log.SelectionStart = log.TextLength;
+            log.ScrollToCaret();
+        }
     }
 }

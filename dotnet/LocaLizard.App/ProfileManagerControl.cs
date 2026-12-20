@@ -131,7 +131,7 @@ internal sealed class ProfileManagerControl : UserControl
             var path = Path.Combine(ProfileDirectory, safeName + ".json");
             if (File.Exists(path) && MessageBox.Show(this, "Профиль с таким именем уже существует. Перезаписать его?",
                 AppInfo.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            File.WriteAllText(path, JsonSerializer.Serialize(getCurrentOptions(), new JsonSerializerOptions { WriteIndented = true }));
+            RunOptionsProfile.WriteAtomic(path, getCurrentOptions());
             profileName.Text = safeName;
             RefreshProfiles();
             SelectPath(path);
@@ -147,8 +147,7 @@ internal sealed class ProfileManagerControl : UserControl
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         try
         {
-            var options = JsonSerializer.Deserialize<RunOptions>(File.ReadAllText(dialog.FileName))
-                ?? throw new InvalidDataException("Профиль пуст или имеет неверный формат.");
+            var options = RunOptionsProfile.Deserialize(File.ReadAllText(dialog.FileName));
             var name = Path.GetFileNameWithoutExtension(dialog.FileName);
             var invalidCharacters = Path.GetInvalidFileNameChars();
             var safeName = new string(name.Select(ch => invalidCharacters.Contains(ch) ? '_' : ch).ToArray()).Trim().TrimEnd('.');
@@ -157,7 +156,7 @@ internal sealed class ProfileManagerControl : UserControl
             var destination = Path.Combine(ProfileDirectory, safeName + ".json");
             if (File.Exists(destination) && MessageBox.Show(this, "Профиль с таким именем уже существует. Перезаписать его?",
                 AppInfo.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            File.WriteAllText(destination, JsonSerializer.Serialize(options, new JsonSerializerOptions { WriteIndented = true }));
+            RunOptionsProfile.WriteAtomic(destination, options);
             profileName.Text = safeName;
             RefreshProfiles();
             SelectPath(destination);
@@ -173,9 +172,24 @@ internal sealed class ProfileManagerControl : UserControl
         if (path is null) { SetMessage("Сначала выберите профиль."); return; }
         try
         {
-            var options = JsonSerializer.Deserialize<RunOptions>(File.ReadAllText(path))
-                ?? throw new InvalidDataException("Профиль пуст или имеет неверный формат.");
-            applyOptions(options);
+            var options = RunOptionsProfile.Deserialize(File.ReadAllText(path));
+            var current = getCurrentOptions();
+            var differences = RunOptionsProfile.DescribeDifferences(current, options);
+            if (differences.Count > 0)
+            {
+                var preview = string.Join(Environment.NewLine, differences.Take(14));
+                if (differences.Count > 14) preview += Environment.NewLine + $"… ещё {differences.Count - 14} изменений";
+                var choice = MessageBox.Show(this,
+                    "Отличия профиля (текущие значения → из файла):" + Environment.NewLine + preview +
+                    Environment.NewLine + Environment.NewLine +
+                    "Да — применить всё, включая пути. Нет — применить параметры сборки, сохранив текущие пути. Отмена — ничего не менять.",
+                    AppInfo.Name, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (choice == DialogResult.Cancel) return;
+                applyOptions(choice == DialogResult.No
+                    ? RunOptionsProfile.PreserveCurrentPaths(options, current)
+                    : options);
+            }
+            else applyOptions(options);
             writeLog("Загружен профиль: " + Path.GetFileNameWithoutExtension(path));
             SetMessage("Профиль загружен в параметры сборки.");
         }
@@ -194,7 +208,8 @@ internal sealed class ProfileManagerControl : UserControl
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         try
         {
-            File.Copy(path, dialog.FileName, overwrite: true);
+            var options = RunOptionsProfile.Deserialize(File.ReadAllText(path));
+            RunOptionsProfile.WriteAtomic(dialog.FileName, options);
             SetMessage("Профиль экспортирован.");
         }
         catch (Exception ex) { SetMessage("Не удалось экспортировать профиль: " + ex.Message); }

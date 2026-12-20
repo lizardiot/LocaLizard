@@ -7,6 +7,8 @@ public static class AppInfo
     public static string DisplayVersion => typeof(AppInfo).Assembly.GetName().Version?.ToString(2) ?? "0.0";
 }
 
+public sealed record BuildProgress(string Stage, int Current, int Total, string Message);
+
 public sealed record RunOptions
 {
     public required string SourceIso { get; init; }
