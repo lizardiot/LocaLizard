@@ -108,7 +108,7 @@ try {
     New-Item -ItemType Directory -Path $work,$media,$mount -Force | Out-Null
 
     Write-Host '[2/5] Подготовка установочного носителя'
-    & robocopy.exe ($russianRoot.TrimEnd('\') + '.') $media /E /R:1 /W:1 /NFL /NDL /NP /XF install.wim install.esd install.swm 'install*.swm' ei.cfg pid.txt /XD 'System Volume Information'
+    & robocopy.exe $russianRoot $media /E /R:1 /W:1 /NFL /NDL /NP /XF install.wim install.esd install.swm 'install*.swm' ei.cfg pid.txt /XD 'System Volume Information'
     if ($LASTEXITCODE -ge 8) { throw "Ошибка копирования установщика (Robocopy $LASTEXITCODE)." }
     Get-ChildItem -LiteralPath $media -File -Force -Recurse | ForEach-Object { $_.IsReadOnly = $false }
 
