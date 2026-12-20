@@ -299,6 +299,11 @@ public static class BuildPreflightService
         {
             var sourceSize = new FileInfo(options.SourceIso).Length;
             var workRequired = (long)(sourceSize * 3.5) + 8 * GiB;
+            if (!string.IsNullOrWhiteSpace(options.DonorIso) && File.Exists(options.DonorIso))
+                workRequired += (long)(new FileInfo(options.DonorIso).Length * 0.75);
+            workRequired += GetDirectorySize(options.UpdatesDirectory) +
+                            GetDirectorySize(options.FodDirectory) +
+                            GetDirectorySize(options.DriverDirectory);
             var outputRequired = (long)(sourceSize * 1.2) + 512L * 1024 * 1024;
             try
             {
@@ -310,15 +315,15 @@ public static class BuildPreflightService
                 if (sameDrive)
                 {
                     var need = workRequired + outputRequired;
-                    Add(workDrive.AvailableFreeSpace >= need ? "info" : "error", "Свободное место",
-                        $"Диск {workDrive.Name}: доступно {workDrive.AvailableFreeSpace / GiB:N1} GiB, оценка потребности {need / GiB:N1} GiB.");
+                    Add(workDrive.AvailableFreeSpace >= need ? "info" : "error", "Рабочий диск и результат",
+                        $"Диск {workDrive.Name}: доступно {workDrive.AvailableFreeSpace / GiB:N1} GiB, ориентировочная потребность {need / GiB:N1} GiB (рабочая область {workRequired / GiB:N1} GiB + публикация {outputRequired / GiB:N1} GiB). Включены выбранные донор, FOD, обновления и драйверы.");
                 }
                 else
                 {
                     Add(workDrive.AvailableFreeSpace >= workRequired ? "info" : "error", "Рабочий диск",
-                        $"Диск {workDrive.Name}: доступно {workDrive.AvailableFreeSpace / GiB:N1} GiB, требуется ориентировочно {workRequired / GiB:N1} GiB.");
+                        $"Диск {workDrive.Name}: доступно {workDrive.AvailableFreeSpace / GiB:N1} GiB, требуется ориентировочно {workRequired / GiB:N1} GiB с учётом выбранных дополнительных источников.");
                     Add(outputDrive.AvailableFreeSpace >= outputRequired ? "info" : "error", "Диск результата",
-                        $"Диск {outputDrive.Name}: доступно {outputDrive.AvailableFreeSpace / GiB:N1} GiB, требуется ориентировочно {outputRequired / GiB:N1} GiB.");
+                        $"Диск {outputDrive.Name}: доступно {outputDrive.AvailableFreeSpace / GiB:N1} GiB, требуется ориентировочно {outputRequired / GiB:N1} GiB для итогового ISO.");
                 }
             }
             catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
@@ -334,6 +339,22 @@ public static class BuildPreflightService
                 : $"Найден oscdimg.exe {AdkBootstrapper.ReadFileVersion(oscdimg)}: {oscdimg}");
         Add("info", "Публикация", "Готовый ISO будет собран во временный файл, повторно проверен и только затем перемещён к конечному имени.");
         return new BuildPreflightReport(DateTimeOffset.Now, images, items);
+    }
+
+    private static long GetDirectorySize(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return 0;
+        long total = 0;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+            {
+                try { total = checked(total + new FileInfo(file).Length); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return total;
     }
 
     private static async Task<string> MountIsoAsync(string iso, CancellationToken ct)

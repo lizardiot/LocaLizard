@@ -5,13 +5,51 @@ namespace LocaLizard.Core;
 
 public sealed record ProcessResult(int ExitCode, string StandardOutput, string StandardError);
 
+internal sealed class BoundedTextCapture
+{
+    private readonly int? _limit;
+    private readonly Queue<string> _lines = new();
+    private int _length;
+
+    public BoundedTextCapture(int? limit)
+    {
+        if (limit is <= 0) throw new ArgumentOutOfRangeException(nameof(limit));
+        _limit = limit;
+    }
+
+    public void AppendLine(string line)
+    {
+        if (_limit is null)
+        {
+            _lines.Enqueue(line);
+            _length += line.Length + Environment.NewLine.Length;
+            return;
+        }
+
+        if (line.Length > _limit.Value)
+            line = line[^_limit.Value..];
+        _lines.Enqueue(line);
+        _length += line.Length + Environment.NewLine.Length;
+        while (_length > _limit.Value && _lines.Count > 1)
+        {
+            var removed = _lines.Dequeue();
+            _length -= removed.Length + Environment.NewLine.Length;
+        }
+    }
+
+    public override string ToString() => _lines.Count == 0
+        ? string.Empty
+        : string.Join(Environment.NewLine, _lines) + Environment.NewLine;
+}
+
 public sealed class ProcessRunner
 {
     public event Action<string>? OutputLine;
 
     public async Task<ProcessResult> RunAsync(
         string executable, IEnumerable<string> arguments, string? workingDirectory = null,
-        CancellationToken cancellationToken = default, bool throwOnError = true, TimeSpan? timeout = null)
+        CancellationToken cancellationToken = default, bool throwOnError = true, TimeSpan? timeout = null,
+        int? maxCapturedCharacters = null)
     {
         var start = new ProcessStartInfo
         {
@@ -37,8 +75,8 @@ public sealed class ProcessRunner
             throw new InvalidOperationException($"Не удалось запустить {executable}: {ex.Message}", ex);
         }
 
-        var stdout = new StringBuilder();
-        var stderr = new StringBuilder();
+        var stdout = new BoundedTextCapture(maxCapturedCharacters);
+        var stderr = new BoundedTextCapture(maxCapturedCharacters);
         var outTask = PumpAsync(process.StandardOutput, stdout);
         var errTask = PumpAsync(process.StandardError, stderr);
         using var timeoutCts = timeout is null ? null : new CancellationTokenSource(timeout.Value);
@@ -66,7 +104,7 @@ public sealed class ProcessRunner
         return result;
     }
 
-    private async Task PumpAsync(StreamReader reader, StringBuilder destination)
+    private async Task PumpAsync(StreamReader reader, BoundedTextCapture destination)
     {
         while (await reader.ReadLineAsync() is { } line)
         {

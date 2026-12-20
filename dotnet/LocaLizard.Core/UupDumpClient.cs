@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -9,6 +10,8 @@ namespace LocaLizard.Core;
 public sealed class UupDumpClient : IDisposable
 {
     private const string Api = "https://api.uupdump.net";
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> CacheLocks =
+        new(StringComparer.OrdinalIgnoreCase);
     private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false });
 
     public UupDumpClient()
@@ -293,9 +296,8 @@ public sealed class UupDumpClient : IDisposable
                 File.Delete(temp);
                 throw new InvalidDataException("Размер загрузки не совпадает с метаданными UUP Dump.");
             }
-            string actualSha1;
-            await using (var stream = File.OpenRead(temp))
-                actualSha1 = Convert.ToHexString(await SHA1.HashDataAsync(stream, ct)).ToLowerInvariant();
+            var hashes = await ComputeFileHashesAsync(temp, ct);
+            var actualSha1 = hashes.Sha1;
             if (!string.IsNullOrWhiteSpace(package.Sha1))
             {
                 if (!Regex.IsMatch(package.Sha1, "^[0-9a-fA-F]{40}$") ||
@@ -306,7 +308,7 @@ public sealed class UupDumpClient : IDisposable
                 }
             }
             File.Move(temp, target, true);
-            await RecordCacheFileAsync(target, package, current, ct);
+            await RecordCacheFileAsync(target, package, current, hashes.Sha1, hashes.Sha256, ct);
         }
         finally { response?.Dispose(); }
     }
@@ -327,14 +329,15 @@ public sealed class UupDumpClient : IDisposable
     {
         var info = new FileInfo(path);
         if (!info.Exists || info.Length == 0 || package.Size is > 0 && info.Length != package.Size) return false;
-        if (!await VerifyManagedCacheFileAsync(path, ct)) return false;
-        if (string.IsNullOrWhiteSpace(package.Sha1)) return true;
-        await using var stream = File.OpenRead(path);
-        var actual = Convert.ToHexString(await SHA1.HashDataAsync(stream, ct)).ToLowerInvariant();
-        return actual.Equals(package.Sha1, StringComparison.OrdinalIgnoreCase);
+        var hashes = await ComputeFileHashesAsync(path, ct);
+        if (!string.IsNullOrWhiteSpace(package.Sha1) &&
+            !hashes.Sha1.Equals(package.Sha1, StringComparison.OrdinalIgnoreCase))
+            return false;
+        return await VerifyManagedCacheFileAsync(path, ct, hashes.Sha256);
     }
 
-    internal static async Task<bool> VerifyManagedCacheFileAsync(string path, CancellationToken ct)
+    internal static async Task<bool> VerifyManagedCacheFileAsync(
+        string path, CancellationToken ct, string? verifiedSha256 = null)
     {
         var cacheRoot = GetManagedCacheRoot(path);
         if (cacheRoot is null) return File.Exists(path);
@@ -363,83 +366,122 @@ public sealed class UupDumpClient : IDisposable
             }
             var info = new FileInfo(path);
             if (info.Length != record.Size || record.Size <= 0) return false;
-            await using var stream = File.OpenRead(path);
-            var actual = Convert.ToHexString(await SHA256.HashDataAsync(stream, ct)).ToLowerInvariant();
+            var actual = verifiedSha256;
+            if (string.IsNullOrWhiteSpace(actual))
+            {
+                await using var stream = File.OpenRead(path);
+                actual = Convert.ToHexString(await SHA256.HashDataAsync(stream, ct)).ToLowerInvariant();
+            }
             return actual.Equals(record.Sha256, StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         { return false; }
     }
 
-    private static async Task RecordCacheFileAsync(string path, UupFile package, Uri source, CancellationToken ct)
+    private static async Task<(string Sha1, string Sha256)> ComputeFileHashesAsync(string path, CancellationToken ct)
+    {
+        using var sha1 = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
+        using var sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            1024 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        var buffer = new byte[1024 * 1024];
+        int read;
+        while ((read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct)) > 0)
+        {
+            sha1.AppendData(buffer, 0, read);
+            sha256.AppendData(buffer, 0, read);
+        }
+        return (
+            Convert.ToHexString(sha1.GetHashAndReset()).ToLowerInvariant(),
+            Convert.ToHexString(sha256.GetHashAndReset()).ToLowerInvariant());
+    }
+
+    private static async Task RecordCacheFileAsync(
+        string path, UupFile package, Uri source, string sha1, string sha256, CancellationToken ct)
     {
         var cacheRoot = GetManagedCacheRoot(path);
         if (cacheRoot is null) return;
         var info = new FileInfo(path);
-        await using var stream = File.OpenRead(path);
-        var sha256 = Convert.ToHexString(await SHA256.HashDataAsync(stream, ct)).ToLowerInvariant();
-        await using var shaStream = File.OpenRead(path);
-        var sha1 = Convert.ToHexString(await SHA1.HashDataAsync(shaStream, ct)).ToLowerInvariant();
         var context = ReadCacheContext(cacheRoot);
-        await SaveCacheRecordAsync(cacheRoot, path, new CacheRecord(info.Length, sha1, sha256,
-            package.Sha1, source.Host, DateTimeOffset.UtcNow, package.Name, "ClientLanguagePack",
-            "ru-RU", context.Architecture, context.BuildFamily), ct);
+        await SaveCacheRecordsAsync(cacheRoot,
+            [(path, new CacheRecord(info.Length, sha1, sha256, package.Sha1, source.Host,
+                DateTimeOffset.UtcNow, package.Name, "ClientLanguagePack", "ru-RU",
+                context.Architecture, context.BuildFamily))], ct);
     }
 
     private static async Task RecordExtractedDirectoryAsync(string directory, string cacheRoot, UupFile package, CancellationToken ct)
     {
+        var context = ReadCacheContext(cacheRoot);
+        var records = new List<(string Path, CacheRecord Record)>();
         foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
         {
             ct.ThrowIfCancellationRequested();
             var info = new FileInfo(file);
-            await using var stream = File.OpenRead(file);
-            var sha256 = Convert.ToHexString(await SHA256.HashDataAsync(stream, ct)).ToLowerInvariant();
-            await using var shaStream = File.OpenRead(file);
-            var sha1 = Convert.ToHexString(await SHA1.HashDataAsync(shaStream, ct)).ToLowerInvariant();
-            var context = ReadCacheContext(cacheRoot);
-            await SaveCacheRecordAsync(cacheRoot, file, new CacheRecord(info.Length, sha1, sha256,
-                package.Sha1, package.Url?.Host, DateTimeOffset.UtcNow, package.Name, "ClientLanguagePack",
-                "ru-RU", context.Architecture, context.BuildFamily), ct);
+            var hashes = await ComputeFileHashesAsync(file, ct);
+            records.Add((file, new CacheRecord(info.Length, hashes.Sha1, hashes.Sha256,
+                package.Sha1, package.Url?.Host, DateTimeOffset.UtcNow, package.Name,
+                "ClientLanguagePack", "ru-RU", context.Architecture, context.BuildFamily)));
         }
+        await SaveCacheRecordsAsync(cacheRoot, records, ct);
     }
 
-    private static async Task SaveCacheRecordAsync(string cacheRoot, string path, CacheRecord record, CancellationToken ct)
+    private static Task SaveCacheRecordAsync(string cacheRoot, string path, CacheRecord record, CancellationToken ct) =>
+        SaveCacheRecordsAsync(cacheRoot, [(path, record)], ct);
+
+    private static async Task SaveCacheRecordsAsync(
+        string cacheRoot, IReadOnlyList<(string Path, CacheRecord Record)> records, CancellationToken ct)
     {
-        var manifestPath = Path.Combine(cacheRoot, "package_manifest.json");
-        CacheManifest manifest;
+        if (records.Count == 0) return;
+        var fullRoot = Path.GetFullPath(cacheRoot);
+        var gate = CacheLocks.GetOrAdd(fullRoot, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct);
         try
         {
-            manifest = File.Exists(manifestPath)
-                ? JsonSerializer.Deserialize<CacheManifest>(await File.ReadAllTextAsync(manifestPath, ct),
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new CacheManifest()
-                : new CacheManifest();
-        }
-        catch (JsonException) { manifest = new CacheManifest(); }
-        if (manifest.SchemaVersion == 1)
-        {
-            var context = ReadCacheContext(cacheRoot);
-            foreach (var key in manifest.Packages.Keys.ToArray())
+            var manifestPath = Path.Combine(fullRoot, "package_manifest.json");
+            CacheManifest manifest;
+            try
             {
-                if (!key.Contains("ru-ru", StringComparison.OrdinalIgnoreCase)) continue;
-                var slash = key.IndexOf('/');
-                var recordPath = slash >= 0 ? key[..slash] : key;
-                manifest.Packages[key] = manifest.Packages[key] with
-                {
-                    SourcePackage = manifest.Packages[key].SourcePackage ?? Path.GetFileName(recordPath),
-                    ResourceType = manifest.Packages[key].ResourceType ?? "ClientLanguagePack",
-                    Language = manifest.Packages[key].Language ?? "ru-RU",
-                    Architecture = manifest.Packages[key].Architecture ?? context.Architecture,
-                    TargetBuildFamily = manifest.Packages[key].TargetBuildFamily ?? context.BuildFamily
-                };
+                manifest = File.Exists(manifestPath)
+                    ? JsonSerializer.Deserialize<CacheManifest>(await File.ReadAllTextAsync(manifestPath, ct),
+                        new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new CacheManifest()
+                    : new CacheManifest();
             }
+            catch (JsonException) { manifest = new CacheManifest(); }
+            if (manifest.SchemaVersion == 1)
+            {
+                var context = ReadCacheContext(fullRoot);
+                foreach (var key in manifest.Packages.Keys.ToArray())
+                {
+                    if (!key.Contains("ru-ru", StringComparison.OrdinalIgnoreCase)) continue;
+                    var slash = key.IndexOf('/');
+                    var recordPath = slash >= 0 ? key[..slash] : key;
+                    manifest.Packages[key] = manifest.Packages[key] with
+                    {
+                        SourcePackage = manifest.Packages[key].SourcePackage ?? Path.GetFileName(recordPath),
+                        ResourceType = manifest.Packages[key].ResourceType ?? "ClientLanguagePack",
+                        Language = manifest.Packages[key].Language ?? "ru-RU",
+                        Architecture = manifest.Packages[key].Architecture ?? context.Architecture,
+                        TargetBuildFamily = manifest.Packages[key].TargetBuildFamily ?? context.BuildFamily
+                    };
+                }
+            }
+
+            manifest.SchemaVersion = 2;
+            foreach (var item in records)
+            {
+                var relative = Path.GetRelativePath(fullRoot, Path.GetFullPath(item.Path)).Replace('\\', '/');
+                manifest.Packages[relative] = item.Record;
+            }
+            var temporary = manifestPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                await File.WriteAllTextAsync(temporary,
+                    JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), ct);
+                File.Move(temporary, manifestPath, true);
+            }
+            finally { try { if (File.Exists(temporary)) File.Delete(temporary); } catch { } }
         }
-        var relative = Path.GetRelativePath(cacheRoot, Path.GetFullPath(path)).Replace('\\', '/');
-        manifest.SchemaVersion = 2;
-        manifest.Packages[relative] = record;
-        var temporary = manifestPath + ".tmp";
-        await File.WriteAllTextAsync(temporary,
-            JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), ct);
-        File.Move(temporary, manifestPath, true);
+        finally { gate.Release(); }
     }
 
     private static (int? BuildFamily, string? Architecture) ReadCacheContext(string cacheRoot)

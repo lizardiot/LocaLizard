@@ -62,6 +62,8 @@ try {
     $outputDirectory = Split-Path -Parent $OutputIso
     if (!(Test-Path -LiteralPath $outputDirectory -PathType Container)) { New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null }
     if (Test-Path -LiteralPath $OutputIso) { throw "Выходной ISO уже существует: $OutputIso" }
+    $auditPath = $OutputIso + '.localization-audit.json'
+    if (Test-Path -LiteralPath $auditPath) { throw "Отчёт для выходного ISO уже существует: $auditPath" }
     if ([IO.Path]::GetFullPath($EnglishIso) -ieq $OutputIso -or [IO.Path]::GetFullPath($RussianIso) -ieq $OutputIso) { throw 'Выходной файл не может совпадать с входным ISO.' }
     if ($LanguagePackCab -and !(Test-Path -LiteralPath $LanguagePackCab -PathType Leaf)) { throw "Не найден CAB: $LanguagePackCab" }
     if ($LanguagePackCab -and [IO.Path]::GetExtension($LanguagePackCab) -ine '.cab') { throw 'Дополнительный языковой пакет должен иметь расширение .cab.' }
@@ -69,12 +71,15 @@ try {
     $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($outputDirectory))
     if ($drive.DriveFormat -ne 'NTFS') { throw 'Для рабочей папки требуется диск NTFS.' }
     if ($drive.AvailableFreeSpace -lt 30GB) { throw 'Освободите не менее 30 ГБ на диске с выходным ISO.' }
-    $osc = Join-Path $env:ProgramFiles(x86) 'Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe'
-    if (!(Test-Path -LiteralPath $osc)) {
+    $programFilesX86 = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFilesX86)
+    $osc = if (![string]::IsNullOrWhiteSpace($programFilesX86)) {
+        Join-Path $programFilesX86 'Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe'
+    } else { $null }
+    if (!$osc -or !(Test-Path -LiteralPath $osc -PathType Leaf)) {
         $command = Get-Command oscdimg.exe -ErrorAction SilentlyContinue
         if ($command) { $osc = $command.Source }
     }
-    if (!(Test-Path -LiteralPath $osc -PathType Leaf)) { throw 'Не найден oscdimg.exe. Установите Windows ADK с компонентом Deployment Tools.' }
+    if (!$osc -or !(Test-Path -LiteralPath $osc -PathType Leaf)) { throw 'Не найден oscdimg.exe. Установите Windows ADK с компонентом Deployment Tools.' }
 
     Write-Host '[1/5] Проверка исходных образов'
     $englishRoot = Get-IsoRoot $EnglishIso
@@ -99,7 +104,12 @@ try {
         }
     }
     if ($cab) { $cab = (Resolve-Path -LiteralPath $cab).Path }
-    else { $source = $donor; Write-Host 'CAB не найден: русская Windows будет использована как основа.' }
+    else {
+        Write-Warning "CAB не найден. Основой станет русский образ $($donor.Edition) $($donor.Version), индекс $($donor.ImageIndex), язык $($donor.Language)."
+        $answer = Read-Host 'Это заменит выбранную английскую IoT-основу. Продолжить? Введите ДА'
+        if ($answer -cne 'ДА') { throw 'Пользователь отказался от замены основы на русский донорский образ.' }
+        $source = $donor
+    }
 
     $work = Join-Path $outputDirectory ('LocaLizard-IoT-' + [guid]::NewGuid().ToString('N').Substring(0,10))
     $media = Join-Path $work 'media'
@@ -154,9 +164,71 @@ try {
     & $osc @oscdimgArgs
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $tempIso -PathType Leaf)) { throw "oscdimg завершился с ошибкой (код $LASTEXITCODE)." }
     if ((Get-Item -LiteralPath $tempIso).Length -lt 100MB) { throw 'Полученный ISO имеет подозрительно малый размер.' }
-    [IO.File]::Move($tempIso,$OutputIso)
+
+    Write-Host 'Проверяю содержимое временного ISO перед публикацией…'
+    $verifiedRoot = Get-IsoRoot $tempIso
+    foreach ($required in @(
+        (Join-Path $verifiedRoot 'setup.exe'),
+        (Join-Path $verifiedRoot 'sources\boot.wim')
+    )) {
+        if (!(Test-Path -LiteralPath $required -PathType Leaf)) {
+            throw "В итоговом ISO отсутствует обязательный файл: $required"
+        }
+    }
+    $verifiedInstall = Get-InstallImage $verifiedRoot
+    $verifiedIndexes = @(Get-WindowsImage -ImagePath $verifiedInstall)
+    if ($attachedImages.Contains($tempIso)) {
+        Dismount-DiskImage -ImagePath $tempIso -ErrorAction Stop | Out-Null
+        [void]$attachedImages.Remove($tempIso)
+    }
+    $verifiedTarget = $null
+    foreach ($entry in $verifiedIndexes) {
+        $candidate = Get-WindowsImage -ImagePath $verifiedInstall -Index $entry.ImageIndex
+        if ($candidate.EditionId -eq 'IoTEnterpriseS' -and
+            $candidate.DefaultLanguage -ieq 'ru-RU' -and
+            [int]$candidate.Architecture -eq 9) {
+            $verifiedTarget = $candidate
+            break
+        }
+    }
+    if ($null -eq $verifiedTarget) {
+        throw 'В итоговом ISO не подтверждён индекс Windows IoTEnterpriseS x64 с языком ru-RU.'
+    }
+    $outputHash = (Get-FileHash -LiteralPath $tempIso -Algorithm SHA256).Hash.ToLowerInvariant()
+    $audit = [ordered]@{
+        application = 'LocaLizard'
+        target_iso = [IO.Path]::GetFileName($OutputIso)
+        sha256 = $outputHash
+        created_at_utc = [DateTime]::UtcNow.ToString('o')
+        source_edition = $source.Edition
+        source_index = $source.ImageIndex
+        source_version = $source.Version
+        donor_edition = $donor.Edition
+        donor_index = $donor.ImageIndex
+        donor_version = $donor.Version
+        language_pack_cab = if ($cab) { [IO.Path]::GetFileName($cab) } else { $null }
+        verified_install_image = [IO.Path]::GetFileName($verifiedInstall)
+        verified_indexes = $verifiedIndexes.Count
+        verified_target_edition = $verifiedTarget.EditionId
+        verified_target_language = $verifiedTarget.DefaultLanguage
+    }
+    $auditTemp = $auditPath + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    $audit | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $auditTemp -Encoding UTF8
+    try {
+        [IO.File]::Move($tempIso,$OutputIso)
+    } catch {
+        Remove-Item -LiteralPath $auditTemp -Force -ErrorAction SilentlyContinue
+        throw
+    }
+    try {
+        [IO.File]::Move($auditTemp,$auditPath)
+    } catch {
+        throw "ISO уже опубликован и проверен: $OutputIso. Не удалось опубликовать JSON-отчёт $auditPath. Повторно запускать сборку не нужно; сохраните временный отчёт $auditTemp. $($_.Exception.Message)"
+    }
     $completed = $true
     Write-Host "Создано: $OutputIso" -ForegroundColor Green
+    Write-Host "SHA-256: $outputHash"
+    Write-Host "JSON-аудит: $auditPath"
     Write-Host 'Проверьте установку и интерфейс в виртуальной машине до использования на рабочем компьютере.'
 }
 catch { Write-Error $_; throw }

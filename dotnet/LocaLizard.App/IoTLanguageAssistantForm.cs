@@ -85,14 +85,35 @@ public sealed class IoTLanguageAssistantForm : Form
 
     private static void AddPathRow(TableLayoutPanel layout, string caption, TextBox field, string filter, bool save)
     {
-        var row = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, RowCount = 1, Margin = new Padding(4, 5, 4, 5) };
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 250));
+        var row = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2, RowCount = 2, Margin = new Padding(4, 7, 4, 7)
+        };
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
-        row.Controls.Add(new Label { Text = caption, AutoSize = true, Anchor = AnchorStyles.Left, Padding = new Padding(0, 7, 4, 0) }, 0, 0);
-        field.Margin = new Padding(3);
-        row.Controls.Add(field, 1, 0);
-        var browse = new Button { Text = save ? "Сохранить как…" : "Обзор…", Dock = DockStyle.Fill };
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        row.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        row.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var label = new Label
+        {
+            Text = caption, AutoSize = true, Anchor = AnchorStyles.Left,
+            Padding = new Padding(0, 0, 4, 4), AccessibleName = caption
+        };
+        row.Controls.Add(label, 0, 0);
+        row.SetColumnSpan(label, 2);
+        field.Margin = new Padding(0, 2, 6, 0);
+        field.Dock = DockStyle.Fill;
+        field.MinimumSize = new Size(80, field.PreferredHeight);
+        field.AccessibleName = caption;
+        field.AccessibleDescription = $"Путь для параметра: {caption}";
+        row.Controls.Add(field, 0, 1);
+        var browse = new Button
+        {
+            Text = save ? "Сохранить как…" : "Обзор…",
+            AutoSize = true, MinimumSize = new Size(92, 0), Anchor = AnchorStyles.Right,
+            Margin = new Padding(0, 2, 0, 0)
+        };
+        browse.AccessibleName = save ? $"Выбрать место сохранения: {caption}" : $"Выбрать файл: {caption}";
         browse.Click += (_, _) =>
         {
             if (save)
@@ -106,7 +127,7 @@ public sealed class IoTLanguageAssistantForm : Form
                 if (dialog.ShowDialog() == DialogResult.OK) field.Text = dialog.FileName;
             }
         };
-        row.Controls.Add(browse, 2, 0);
+        row.Controls.Add(browse, 1, 1);
         AddControl(layout, row);
     }
 

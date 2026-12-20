@@ -16,7 +16,126 @@ Check(WindowsLifecycle.GetInfo(10240, new DateOnly(2026, 10, 31)) is { IsSupport
 Check(WindowsLifecycle.GetInfo(26100, new DateOnly(2026, 10, 31)) is { IsSupported: true },
     "IoT Enterprise LTSC 2024 remains supported");
 Check(WindowsLifecycle.GetInfo(99999) is null, "unknown build has no guessed lifecycle");
-Check(AppInfo.Version == "0.9.0.0", "AppInfo version includes the fourth release component");
+Check(AppInfo.Version == "0.9.3.6", "AppInfo version is centrally set to 0.9.3.6");
+Check(AppInfo.DisplayVersion == "0.9", "Display version remains compact in the main window");
+
+var profileSample = new RunOptions
+{
+    SourceIso = "C:\\Images\\source.iso",
+    OutputIso = "C:\\Images\\output.iso",
+    WorkDirectory = "D:\\LocaLizard\\Work",
+    PackageDirectory = "D:\\LocaLizard\\Packages",
+    DonorIso = "C:\\Images\\donor.iso",
+    ProcessSetup = false,
+    SplitWim = true,
+    AllowPartialLocalization = true
+};
+var versionedProfileJson = RunOptionsProfile.Serialize(profileSample);
+Check(versionedProfileJson.Contains("\"SchemaVersion\": 2", StringComparison.Ordinal),
+    "profile export writes the current JSON schema version");
+var versionedProfile = RunOptionsProfile.DeserializeWithVersion(versionedProfileJson);
+Check(versionedProfile.SourceSchemaVersion == 2 && versionedProfile.Options == profileSample,
+    "versioned profile round-trips all RunOptions");
+var legacyProfileJson = JsonSerializer.Serialize(profileSample);
+var legacyProfile = RunOptionsProfile.DeserializeWithVersion(legacyProfileJson);
+Check(legacyProfile.SourceSchemaVersion == 1 && legacyProfile.Options == profileSample,
+    "legacy unversioned RunOptions profiles migrate as schema v1");
+var futureProfileJson = versionedProfileJson.Replace("\"SchemaVersion\": 2",
+    "\"SchemaVersion\": 99", StringComparison.Ordinal);
+Throws<InvalidDataException>(() => RunOptionsProfile.Deserialize(futureProfileJson),
+    "a profile from a future schema is rejected without being overwritten");
+var currentProfile = profileSample with
+{
+    SourceIso = "E:\\Current\\input.iso",
+    OutputIso = "E:\\Current\\result.iso",
+    WorkDirectory = "E:\\Work",
+    PackageDirectory = "E:\\Packages",
+    ProcessSetup = true,
+    SplitWim = false
+};
+var preservedProfile = RunOptionsProfile.PreserveCurrentPaths(profileSample, currentProfile);
+Check(preservedProfile.SourceIso == currentProfile.SourceIso &&
+      preservedProfile.OutputIso == currentProfile.OutputIso &&
+      preservedProfile.WorkDirectory == currentProfile.WorkDirectory &&
+      preservedProfile.ProcessSetup == profileSample.ProcessSetup &&
+      preservedProfile.SplitWim == profileSample.SplitWim,
+    "profile import can preserve local paths while applying build options");
+Check(RunOptionsProfile.DescribeDifferences(currentProfile, profileSample).Count > 0,
+    "profile comparison reports changed options");
+
+var boundedCapture = new BoundedTextCapture(28);
+boundedCapture.AppendLine("first output line");
+boundedCapture.AppendLine("second output line");
+var boundedOutput = boundedCapture.ToString();
+Check(boundedOutput.Contains("second output line", StringComparison.Ordinal) &&
+      !boundedOutput.Contains("first output line", StringComparison.Ordinal),
+    "bounded process output keeps the newest lines within the capture limit");
+var fullCapture = new BoundedTextCapture(null);
+fullCapture.AppendLine("complete first line");
+fullCapture.AppendLine("complete second line");
+Check(fullCapture.ToString() == "complete first line" + Environment.NewLine +
+      "complete second line" + Environment.NewLine,
+    "unbounded process output preserves complete output and line termination");
+
+var recoveryFixture = Path.Combine(Path.GetTempPath(), "LocaLizard_Recovery_" + Guid.NewGuid().ToString("N"));
+try
+{
+    var runDirectory = Path.Combine(recoveryFixture, "LocaLizard_test_run");
+    Directory.CreateDirectory(runDirectory);
+    var recoverySource = Path.Combine(recoveryFixture, "source.iso");
+    var recoveryOutput = Path.Combine(recoveryFixture, "output.iso");
+    var sourceBytes = new byte[] { 1, 2, 3, 4, 5, 6 };
+    await File.WriteAllBytesAsync(recoverySource, sourceBytes);
+    var sourceSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(sourceBytes)).ToLowerInvariant();
+    var journal = new BuildJournal(Path.Combine(runDirectory, "build-state.json"), recoverySource, recoveryOutput);
+    await journal.RecordAsync("source_verified", "completed", "SHA-256: " + sourceSha256);
+    await journal.RecordAsync("copy_media", "in_progress", "Interrupted copy fixture");
+    var inspected = await BuildRecoveryService.InspectAsync(recoveryFixture);
+    Check(inspected.Count == 1 && inspected[0].SourceStatus == "SHA-256 совпадает" &&
+          inspected[0].LastStage == "copy_media" && inspected[0].OutputStatus == "итоговый файл отсутствует",
+        "recovery inspection identifies an interrupted build and verifies its original ISO");
+    await File.WriteAllBytesAsync(recoverySource, [9, 8, 7]);
+    inspected = await BuildRecoveryService.InspectAsync(recoveryFixture);
+    Check(inspected[0].SourceStatus == "SHA-256 НЕ совпадает" &&
+          inspected[0].Findings.Any(x => x.Contains("отличается", StringComparison.Ordinal)),
+        "recovery inspection warns when the source ISO no longer matches the recorded hash");
+}
+finally
+{
+    try { Directory.Delete(recoveryFixture, true); } catch { }
+}
+
+
+var publisherFixture = Path.Combine(Path.GetTempPath(), "LocaLizard_Publisher_" + Guid.NewGuid().ToString("N"));
+try
+{
+    Directory.CreateDirectory(publisherFixture);
+    var stagedIso = Path.Combine(publisherFixture, "staged.iso");
+    var publishedIso = Path.Combine(publisherFixture, "result.iso");
+    var auditPath = publishedIso + ".localization-audit.json";
+    await File.WriteAllBytesAsync(stagedIso, [1, 2, 3, 4, 5]);
+    await IsoBuildPublisher.PublishAsync(stagedIso, publishedIso, """{"sha256":"test"}""", CancellationToken.None);
+    Check(File.Exists(publishedIso) && !File.Exists(stagedIso),
+        "ISO publisher atomically moves the verified staging file to the final name");
+    Check(File.Exists(auditPath) && (await File.ReadAllTextAsync(auditPath)).Contains("test", StringComparison.Ordinal),
+        "ISO publisher writes the JSON audit sidecar");
+    var competingStage = Path.Combine(publisherFixture, "competing.iso");
+    await File.WriteAllTextAsync(competingStage, "must-not-overwrite");
+    var rejectedOverwrite = false;
+    try
+    {
+        await IsoBuildPublisher.PublishAsync(competingStage, publishedIso, """{"sha256":"new"}""", CancellationToken.None);
+    }
+    catch (IOException) { rejectedOverwrite = true; }
+    Check(rejectedOverwrite && File.Exists(competingStage) &&
+          (await File.ReadAllTextAsync(auditPath)).Contains("test", StringComparison.Ordinal),
+        "publisher refuses to overwrite a previously published ISO and report");
+}
+finally
+{
+    try { Directory.Delete(publisherFixture, true); } catch { }
+}
+
 Check(DonorLanguageImageInspector.ContainsRussianInstalledLanguage(
         "Default system UI language : ru-RU\r\nInstalled language(s) : ru-RU\r\n"),
     "donor inspector recognizes Russian as the default system UI language");

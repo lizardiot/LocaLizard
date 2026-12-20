@@ -1,4 +1,4 @@
-# LocaLizard 0.9
+# LocaLizard 0.9.3.6
 
 <p align="center">
   <img src="assets/LocaLizard-logo.jpg" alt="LocaLizard logo" width="520">
@@ -6,13 +6,27 @@
 
 **LocaLizard** is a graphical utility for preparing Windows IoT Enterprise LTSC installation media with Russian as the default language.
 
-> **Version 0.9:** adds a Windows IoT workflow wizard: create a Russian IoT installation ISO from matching English and Russian donor media, optionally apply a Client Language Pack CAB, or configure Russian on an already installed IoT system through Windows Update. PowerShell scripts are embedded in the desktop app and saved locally on request.
+> **Version 0.9.3.6:** adds a Windows IoT workflow wizard: create a Russian IoT installation ISO from matching English and Russian donor media, optionally apply a Client Language Pack CAB, or configure Russian on an already installed IoT system through Windows Update. PowerShell scripts are embedded in the desktop app and saved locally on request.
 
 ## Download
 
 - [Latest LocaLizard release](https://github.com/lizardiot/LocaLizard/releases/latest)
 - [All releases](https://github.com/lizardiot/LocaLizard/releases)
-- [LocaLizard.exe for Windows x64 — version 0.9](https://github.com/lizardiot/LocaLizard/releases/download/0.9/LocaLizard.exe)
+- [LocaLizard.exe for Windows x64 — version 0.9.3.6](https://github.com/lizardiot/LocaLizard/releases/download/0.9.3.6/LocaLizard.exe)
+
+## Quick start
+
+1. Download the latest Windows x64 build.
+2. Start LocaLizard and select the source ISO.
+3. Set the output ISO and working directory.
+4. Add a donor ISO, language packages, FOD, or updates when required.
+5. Run the preflight check, resolve blocking errors, and confirm ISO creation.
+
+For an existing WIM, use **Patch existing WIM** under Tools. To configure an installed Windows IoT system, use the separate IoT wizard. These workflows have different inputs and are not interchangeable.
+
+## Licensing status
+
+The repository has no root-level LICENSE file defining terms for the LocaLizard project. `licenses/SXSEXP-LICENSE.md` applies only to the third-party SXSEXP component and does not license the rest of the project. Until the rights holder decides otherwise, the project code must not be assumed to be available for redistribution or assigned a default license. See [licensing status](docs/LICENSING-STATUS.md).
 
 ## Features
 
@@ -78,7 +92,11 @@ You do not need to install Python or development tools manually. The source ISO 
 
 ## Release history
 
-### [0.9](https://github.com/lizardiot/LocaLizard/releases/tag/0.9) — current release
+### [0.9.3.6](https://github.com/lizardiot/LocaLizard/releases/tag/0.9.3.6) — target release
+Improves ISO/WIM build reliability, audit/profile persistence, logging, language workflows, and cancellation handling. Adds versioned JSON profiles with a change preview, interrupted-build diagnostics, interactive preflight review, per-index progress, PowerShell scenario contract tests, and a shared CI/release workflow using an immutable tag. Real installation validation against licensed media and the project's licensing decision still require separate confirmation.
+
+
+### [0.9](https://github.com/lizardiot/LocaLizard/releases/tag/0.9) — previous release
 Added a wizard for additional Windows IoT workflows: building a Russian-language IoT ISO from matching-build source images with an optional Client Language Pack CAB, and configuring Russian on an already installed IoT Windows system through Windows Update. PowerShell scripts are embedded in the application and are saved locally only when requested; they are not launched automatically.
 
 ### [0.8](https://github.com/lizardiot/LocaLizard/releases/tag/0.8) — previous release
@@ -171,6 +189,8 @@ Renamed the project and executable to LocaLizard. Added a Windows GUI for ISO se
 ## Documentation
 
 - [CHANGELOG.md](CHANGELOG.md) — project development history.
+- [Windows release validation matrix](docs/WINDOWS-RELEASE-VALIDATION.md) — manual checks on licensed ISO media across BIOS/UEFI, Setup, OOBE and WinRE.
+- [Licensing status](docs/LICENSING-STATUS.md) — project rights-holder decision required.
 - [LocaLizard releases](https://github.com/lizardiot/LocaLizard/releases)
 - [Microsoft: Add language packs to Windows](https://learn.microsoft.com/windows-hardware/manufacture/desktop/add-language-packs-to-windows?view=windows-11)
 - [Microsoft: Languages and optional features](https://learn.microsoft.com/windows-hardware/manufacture/desktop/languages-overview?view=windows-11)
