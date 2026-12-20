@@ -14,5 +14,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\LocaLizard.Core\LocaLizard.Core.csproj" />
+    <EmbeddedResource Include="Scripts\Build-RussianIoTIso.ps1" LogicalName="LocaLizard.App.Scripts.Build-RussianIoTIso.ps1" />
+    <EmbeddedResource Include="Scripts\Set-InstalledIoTRussian.ps1" LogicalName="LocaLizard.App.Scripts.Set-InstalledIoTRussian.ps1" />
   </ItemGroup>
 </Project>
