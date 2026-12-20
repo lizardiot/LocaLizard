@@ -301,7 +301,7 @@ public sealed class IsoBuildService
                     architecture = x.Info.NormalizedArchitecture
                 }).ToArray(),
                 update_packages = updatePlan?.Packages.Select(x => new { x.File, x.Kind, x.Sha256 }).ToArray() ?? [],
-                package_inventory = packages.Select(x => new { x.File, x.Kind, x.Sha256 }).ToArray(),
+                package_inventory = packages.Select(x => Path.GetFileName(x)).ToArray(),
                 options = new
                 {
                     options.ProcessSetup,
