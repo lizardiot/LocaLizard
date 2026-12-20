@@ -1,0 +1,39 @@
+name: Publish LocaLizard 0.9.3.6
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: contains(github.event.head_commit.message, '[publish-0.9.3.6]')
+    uses: ./.github/workflows/dotnet-verify.yml
+    with:
+      expected_version: "0.9.3.6"
+      artifact_name: "LocaLizard-CI-0.9.3.6-${{ github.sha }}"
+
+  publish:
+    if: contains(github.event.head_commit.message, '[publish-0.9.3.6]')
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download verified release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --name "LocaLizard-CI-0.9.3.6-${GITHUB_SHA}" --dir release-assets
+      - name: Create GitHub release and upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -s release-assets/LocaLizard.exe
+          test -s release-assets/LocaLizard-0.9.3.6-win-x64.zip
+          test -s release-assets/SHA256.txt
+          test -s release-assets/RELEASE_NOTES.md
+          gh release create 0.9.3.6 release-assets/LocaLizard.exe release-assets/LocaLizard-0.9.3.6-win-x64.zip release-assets/SHA256.txt --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" --title "LocaLizard 0.9.3.6" --notes-file release-assets/RELEASE_NOTES.md
