@@ -27,7 +27,16 @@ foreach ($scriptPath in $scripts) {
         throw ("PowerShell syntax errors in " + $scriptPath + [Environment]::NewLine + $messages)
     }
     $source = Get-Content -LiteralPath $scriptPath -Raw
-    Assert-True ($source -notmatch '__[A-Z0-9_]+__') "No unresolved template tokens remain in $scriptPath"
+    if ($scriptPath -like '*Build-RussianIoTIso.ps1') {
+        $tokensFound = [regex]::Matches($source, '__[A-Z0-9_]+__') |
+            ForEach-Object { $_.Value } | Sort-Object -Unique
+        $expectedTokens = @('__ENGLISH_ISO__', '__LANGUAGE_PACK_CAB__', '__OUTPUT_ISO__', '__RUSSIAN_ISO__') |
+            Sort-Object -Unique
+        Assert-True (($tokensFound -join '|') -ceq ($expectedTokens -join '|')) 'ISO wizard template contains only its four documented input tokens'
+    }
+    else {
+        Assert-True ($source -notmatch '__[A-Z0-9_]+__') "No unresolved template tokens remain in $scriptPath"
+    }
 }
 
 $isoScript = Get-Content -LiteralPath $scripts[0] -Raw
