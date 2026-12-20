@@ -40,6 +40,7 @@ public sealed class MainForm : Form
     private readonly Button uupCheck = new() { Text = "Проверить UUP Dump", AutoSize = true };
     private readonly Button languageSources = new() { Text = "Онлайн-источники", AutoSize = true };
     private readonly Button manualImport = new() { Text = "Импорт пакетов", AutoSize = true };
+    private readonly Button iotAssistant = new() { Text = "Дополнительные сценарии IoT", AutoSize = true };
     private CancellationTokenSource? cancellation;
     private readonly ElevatedLaunchRequest? launchRequest;
 
@@ -439,7 +440,7 @@ public sealed class MainForm : Form
 
         var toolsTab = CreatePage("Инструменты", "Инструменты и диагностика", "Вспомогательные операции вынесены отдельно, чтобы не перегружать основной сценарий создания ISO.", out var toolsStack);
         var toolButtons = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(2), Margin = new Padding(0) };
-        foreach (var button in new[] { preflight, patch, catalog, uupCheck, importProfile, exportProfile, languageSources, manualImport })
+        foreach (var button in new[] { preflight, patch, catalog, uupCheck, importProfile, exportProfile, languageSources, manualImport, iotAssistant })
         {
             button.AutoSize = false;
             button.Width = 250;
@@ -519,6 +520,7 @@ public sealed class MainForm : Form
         importProfile.Click += (_, _) => ImportProfile();
         languageSources.Click += (_, _) => ManageLanguageSources();
         manualImport.Click += (_, _) => ImportManualPackages();
+        iotAssistant.Click += (_, _) => { using var dialog = new IoTLanguageAssistantForm(); dialog.ShowDialog(this); };
         cancel.Click += (_, _) => cancellation?.Cancel();
 
         var appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LocaLizard");
