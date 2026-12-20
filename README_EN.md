@@ -1,4 +1,4 @@
-# LocaLizard 0.8
+# LocaLizard 0.9
 
 <p align="center">
   <img src="assets/LocaLizard-logo.jpg" alt="LocaLizard logo" width="520">
@@ -6,17 +6,17 @@
 
 **LocaLizard** is a graphical utility for preparing Windows IoT Enterprise LTSC installation media with Russian as the default language.
 
-> **Version 0.8:** refreshes the Windows desktop UI with a card-based workspace, ISO drag-and-drop area, compact navigation, light/dark palette, and a dedicated local JSON profile library. Existing DISM/WIM servicing, language-source discovery, validation, elevation, logging, and ISO creation workflows are retained.
+> **Version 0.9:** adds a Windows IoT workflow wizard: create a Russian IoT installation ISO from matching English and Russian donor media, optionally apply a Client Language Pack CAB, or configure Russian on an already installed IoT system through Windows Update. PowerShell scripts are embedded in the desktop app and saved locally on request.
 
 ## Download
 
 - [Latest LocaLizard release](https://github.com/lizardiot/LocaLizard/releases/latest)
 - [All releases](https://github.com/lizardiot/LocaLizard/releases)
-- [LocaLizard.exe for Windows x64 — version 0.8](https://github.com/lizardiot/LocaLizard/releases/download/0.8/LocaLizard.exe)
+- [LocaLizard.exe for Windows x64 — version 0.9](https://github.com/lizardiot/LocaLizard/releases/download/0.9/LocaLizard.exe)
 
 ## Features
 
-- Version 0.8 UI: two-column ISO workspace, drag-and-drop source area, separate path/localization cards, compact navigation, and coordinated light/dark themes.
+- Desktop UI: two-column ISO workspace, drag-and-drop source area, separate path/localization cards, compact navigation, and coordinated light/dark themes.
 - Local JSON profile library with save, browse, load, delete, import, and export actions under `%LOCALAPPDATA%\LocaLizard\Profiles`.
 - Centralized source registry with parallel W10MUI/OSBuilder/Dexit discovery; pinned fydexx RS5 provides exact filename/architecture/SHA-1 metadata, and RG-Adguard provides exact-file hash/size cross-checks.
 - WhatTheHack exposes two pinned historical Microsoft ISO URLs for Windows 10 20H2; the wizard can download and import them directly without executing the PowerShell script.
@@ -33,6 +33,7 @@
 - Full Setup/WinPE/WinRE localization is required by default; partially localized output is available only with explicit opt-in.
 - The output ISO is first created as a temporary file, read back and checked with SHA-256; it is published under its final name only after validation succeeds.
 - Build stages are recorded in `build-state.json`, and build settings can be exported to and imported from JSON profiles.
+- The Tools tab includes additional IoT workflows: prepare installation media from matching English IoT and Russian donor ISOs, optionally use a Client Language Pack CAB, or configure an installed IoT system through Windows Update. Scripts are generated locally and are not executed automatically.
 - GUI for selecting the source ISO, output ISO, working directory, language sources, and update catalog.
 - Search for stable cumulative updates (LCUs) or a specified KB through Microsoft Update Catalog.
 - Filters Preview/Insider/Canary, Windows Server, and architecture mismatches before download; the user reviews and confirms the selected entry.
