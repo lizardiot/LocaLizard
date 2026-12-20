@@ -78,8 +78,12 @@ You do not need to install Python or development tools manually. The source ISO 
 
 ## Release history
 
-### [0.8](https://github.com/lizardiot/LocaLizard/releases/tag/0.8) — current release
+### [0.9](https://github.com/lizardiot/LocaLizard/releases/tag/0.9) — current release
+Added a wizard for additional Windows IoT workflows: building a Russian-language IoT ISO from matching-build source images with an optional Client Language Pack CAB, and configuring Russian on an already installed IoT Windows system through Windows Update. PowerShell scripts are embedded in the application and are saved locally only when requested; they are not launched automatically.
+
+### [0.8](https://github.com/lizardiot/LocaLizard/releases/tag/0.8) — previous release
 Updated the Windows application interface with a card-based layout, an ISO drag-and-drop area, compact navigation, and light and dark themes. Added a separate local JSON profile library with profile browsing, saving, loading, deletion, import, and export. Existing DISM/WIM servicing, language-resource sources, validation, UAC, logging, and ISO creation workflows are retained. The Windows x64 build, smoke/regression tests, and DISM/WIM integration tests passed in CI; the EXE and ZIP packages were published.
+
 
 ### [0.7.2.7](https://github.com/lizardiot/LocaLizard/releases/tag/0.7.2.7) — previous release
 Adds opt-in Mode B as a restricted experimental fallback after verified CAB discovery fails. The donor inventory retains converted ESD images when needed; copied resources are limited to Russian MUI culture trees, WinSxS language satellites/manifests, and MUM/CAT CBS pairs whose catalog signature validates as Microsoft. Each target index receives a SHA-256 resource manifest and explicit warnings. Mode B requires partial localization and does not create CBS package registration. Smoke tests cover donor matching and resource selection; a real Enterprise-to-IoT ISO installation/VM boot has not been validated.
